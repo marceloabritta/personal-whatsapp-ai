@@ -17,6 +17,7 @@ SUMMARY_MAX = 240   # the one-sentence summary in a result message
 
 _CASE_TAG = re.compile(r"\(F(\d+)\)\s*$")
 _FIX = re.compile(r"^\s*fix\s+it\b[\s,.;:!\-–—]*(.*)$", re.IGNORECASE | re.DOTALL)
+_FIX_PLAIN = re.compile(r"^\s*fix\b[\s,.;:!]*(.*)$", re.IGNORECASE | re.DOTALL)
 _SKIP = re.compile(r"^\s*skip\b[\s,.;:!]*(.*)$", re.IGNORECASE | re.DOTALL)
 _UNDO = re.compile(r"^\s*undo\b[\s,.;:!]*(.*)$", re.IGNORECASE | re.DOTALL)
 _ID = re.compile(r"^\(?F(\d+)\)?(?![\w])[\s,.;:]*", re.IGNORECASE)
@@ -36,9 +37,10 @@ def parse_command(text: str | None) -> Optional[Command]:
     """His answer to a plan, or None when the message is not one.
 
     "fix it", "Fix it F12", "fix it, but keep the 5 minute limit" → fix.
-    "skip", "skip F12" → skip. "skip the gym tomorrow" is a note to himself, not an answer: a
-    skip carries a case tag or nothing. "undo", "undo F12" → take a shipped fix back, read the
-    same way."""
+    "fix", "fix F12" → fix too: he answers in one word as often as in two. "fix the printer" is a
+    note to himself, not an answer: a plain "fix" carries a case tag or nothing.
+    "skip", "skip F12" → skip, and "undo", "undo F12" → take a shipped fix back, both read the
+    same way ("skip the gym tomorrow" is a note)."""
     t = (text or "").strip()
     m = _FIX.match(t)
     if m:
@@ -49,7 +51,7 @@ def parse_command(text: str | None) -> Optional[Command]:
             case_id = int(mid.group(1))
             rest = rest[mid.end():].strip()
         return Command("fix", case_id, rest[:500])
-    for kind, pattern in (("skip", _SKIP), ("undo", _UNDO)):
+    for kind, pattern in (("fix", _FIX_PLAIN), ("skip", _SKIP), ("undo", _UNDO)):
         m = pattern.match(t)
         if m:
             rest = m.group(1).strip()

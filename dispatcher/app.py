@@ -120,9 +120,10 @@ def is_own_message(text: str, owner_name: str) -> bool:
     return any(t.startswith(h) for h in _all_headers(owner_name))
 
 
-# His answer to the fix desk (Lisa flow/app/fixdesk/): "fix it", "Fix it F12", "skip", "undo F12".
-# Only the opening words are read here; the desk reads the rest and decides whether it is an answer.
-_FIX_ANSWER = re.compile(r"^\s*(fix\s+it|skip|undo)\b", re.IGNORECASE)
+# His answer to the fix desk (Lisa flow/app/fixdesk/): "fix it", "fix", "Fix it F12", "skip", "undo F12".
+# Only the opening word is read here; the desk reads the rest and decides whether it is an answer
+# ("fix the printer" is forwarded and dropped there, where it would have been dropped here).
+_FIX_ANSWER = re.compile(r"^\s*(fix|skip|undo)\b", re.IGNORECASE)
 
 
 def is_fix_answer(text: str) -> bool:

@@ -74,6 +74,14 @@ def text_checks() -> None:
     check("skip F3", c("Skip F3.") == T.Command("skip", 3, ""))
     check("'skip the gym tomorrow' is a note to himself", c("skip the gym tomorrow") is None)
     check("'please fix it' is not an answer", c("please fix it") is None)
+    check("a plain 'fix'", c("fix") == T.Command("fix", None, ""))
+    check("Fix. (capital, full stop)", c("Fix.") == T.Command("fix", None, ""))
+    check("fix F12", c("fix F12") == T.Command("fix", 12, ""))
+    check("fix (F12)", c("Fix (F12)") == T.Command("fix", 12, ""))
+    check("'fix the printer' is a note to himself", c("fix the printer") is None)
+    check("'fix its name' is a note to himself", c("fix its name") is None)
+    check("'fix F12 and the printer' is a note to himself", c("fix F12 and the printer") is None)
+    check("'fixing it' is not an answer", c("fixing it") is None)
     check("'fixit' is not an answer", c("fixit") is None)
     check("nothing is not an answer", c("") is None and c(None) is None)
     check("undo", c("undo") == T.Command("undo", None, ""))
@@ -389,6 +397,8 @@ async def desk_checks() -> None:
     n = len(wa.sent)
     check("none of those sent anything or moved the case",
           len(wa.sent) == n and store.cases[c1]["status"] == "proposed")
+    check("his 'fix the printer' is not an answer",
+          await desk.handle_reply(answer("fix the printer", msg_id="M1p")) == "not_an_answer")
     check("his 'fix it' approves the newest plan", await desk.handle_reply(answer("fix it", msg_id="M2")) == "approved")
     check("the case is approved", store.cases[c1]["status"] == "approved")
     check("she answers 'On it' with the run time and the tag",
@@ -419,6 +429,20 @@ async def desk_checks() -> None:
     check("his answer arriving under the @lid twin of his chat still counts",
           await desk.handle_reply(answer("skip F1", msg_id="D", jid="99887766554433@lid", alt=OWNER_JID))
           == "skip_ignored")
+
+    store, wa = MemStore(), FakeWhatsApp()
+    desk = FixDesk(store, wa, settings(), clock=noon)
+    store.seen = {"host": "mac", "seen_at": datetime.now(timezone.utc), "info": {}}
+    p1 = store.add("planned")
+    await desk.tick()
+    check("a plain 'fix' approves the plan, under the @lid twin of his chat too",
+          await desk.handle_reply(answer("fix", msg_id="P1", jid="99887766554433@lid", alt=OWNER_JID)) == "approved"
+          and store.cases[p1]["status"] == "approved" and "On it." in wa.sent[-1][1], wa.sent[-1][1])
+    p2 = store.add("planned")
+    await desk.tick()
+    check("'fix F<n>' approves the plan he named",
+          await desk.handle_reply(answer(f"fix F{p2}", msg_id="P2")) == "approved"
+          and store.cases[p2]["status"] == "approved")
 
     store, wa = MemStore(), FakeWhatsApp()
     desk = FixDesk(store, wa, settings(), clock=noon)
