@@ -12,6 +12,7 @@ its `message` is null. Confirmations read from the action (create) or the cached
 `ActionResult.data`. Unsupported languages fall back to the model (see LANGS + the respond node)."""
 from __future__ import annotations
 
+from ..directory import _name_tokens
 from ..tools.calendar import changes, guest_key, guest_set, is_date_only, resolve_virtual, span_days
 from ..zones import zone_label, zone_of
 
@@ -102,16 +103,37 @@ _L = {
 }
 
 
+def _chat_name(saved: str | None, said: str | None) -> str | None:
+    """The name to print for a guest where other people read the card: `saved` is the name on
+    the owner's card, `said` the name the chat itself has for that person.
+
+    His saved name is his own: in a group, a card listed one of its people under the pet name
+    he keeps her under. So the chat's name wins when the two are different names. When they
+    start with the same first name the saved one is that person's fuller name, and it stays."""
+    if not said:
+        return saved
+    if not saved:
+        return said
+    a, b = _name_tokens(saved), _name_tokens(said)
+    return saved if a and b and a[0] == b[0] else said
+
+
 def _guest_names(state: dict) -> dict:
     """{address: name} for this turn — the address book's contribution to a confirmation.
 
-    Two sources, merged: `seen_contacts`, written by the reason node from the injected block and
+    The sources, merged: `seen_contacts`, written by the reason node from the injected block and
     merged across the loop; and the {name, email} pairs the confirm node stripped THIS turn and
     handed in on a patched state, so a person Lisa has only just learned about is still named on
-    the very card that proposes the meeting with them."""
+    the very card that proposes the meeting with them.
+
+    In a chat other people read, the chat's own name for a guest goes before a different saved
+    one (`_chat_name`). The chat's name is the one they write under (`chat_name`, set by the
+    calendar's block for the people of the chat) or the one sent with their address earlier in
+    this loop (`remembered_names`): the card is often composed on a later pass than the one that
+    sent it. In his chat with himself the saved names stay as they are."""
     out: dict = {}
     for email, info in (state.get("seen_contacts") or {}).items():
-        name = (info or {}).get("name")
+        name = _chat_name((info or {}).get("name"), (info or {}).get("chat_name"))
         if name:
             out[email.lower()] = name
     # Someone the contacts skill looked up for this booking.
@@ -119,6 +141,11 @@ def _guest_names(state: dict) -> dict:
         for email in (person or {}).get("emails") or []:
             if person.get("name"):
                 out.setdefault(email.lower(), person["name"])
+    if not state.get("is_self_chat"):
+        for email, name in (state.get("remembered_names") or {}).items():
+            named = _chat_name(out.get(email.lower()), name)
+            if named:
+                out[email.lower()] = named
     for a in state.get("side_effects") or []:
         email = (a or {}).get("email")
         name = (a or {}).get("name")

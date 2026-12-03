@@ -642,6 +642,7 @@ async def context_node(
         update["seen_contacts"] = {}
         update["seen_people"] = {}
         update["side_effects"] = []
+        update["remembered_names"] = {}
         update["pending_side_effects"] = []
         update["skill_stack"] = []
         update["pending_call"] = None

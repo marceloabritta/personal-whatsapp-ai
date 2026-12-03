@@ -283,6 +283,11 @@ def _address_book_context(state: dict, ctx: dict, partner: dict | None = None,
         found = members + [(c, why) for c, why in found if c.get("resource_name") not in here]
     if not found:
         return None
+    # What the chat itself calls the people in it: the name each writes under. The card puts it
+    # before a different saved name, which is the owner's own and not for the chat to read.
+    said = dict(here)
+    if partner_rn and state.get("partner_name"):
+        said[partner_rn] = state["partner_name"]
     seen = {}
     for c, why in found:
         if why == "name?":
@@ -291,6 +296,8 @@ def _address_book_context(state: dict, ctx: dict, partner: dict | None = None,
             seen[e.lower()] = {"name": c.get("name") or "",
                                "resource_name": c.get("resource_name") or "",
                                "n_emails": len(c.get("emails") or [])}
+            if said.get(c.get("resource_name")):
+                seen[e.lower()]["chat_name"] = said[c["resource_name"]]
     block = d.block(found, settings.owner_name, partner=partner_rn, room=here or None)
     if not block.strip():
         return None
