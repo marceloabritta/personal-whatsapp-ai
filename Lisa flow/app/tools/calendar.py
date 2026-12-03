@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import difflib
 import logging
+import re
 import socket
 import threading
 import uuid
@@ -383,6 +384,7 @@ CREATE — you only need a title and a start; do not interrogate {owner_name} fo
 - Emit: {{"task": "calendar.create", "title": ..., "start": ..., "weekday": ..., "timezone": ...}} with "message": null.
 
 LIST — read-only, no confirmation. Resolve the window from his question (default: what is coming up). Emit `calendar.list` with time_min/time_max; the system formats and sends the agenda.
+- He asks about certain hours across several days ("o que tenho entre 17 e 18h todos os dias dessa semana?") -> send the days as time_min/time_max and the hours as "hours": "17:00-18:00", on the clock of time_min's offset. The system then shows only what falls inside those hours on each day, or says they are free. Leave "hours" out of every other read.
 
 FIND — the resolver. Search by title words ("query"), the person ("attendee"), and/or a time window. Emit `calendar.find`.
 - To answer "when is X", just emit the find; the system replies.
@@ -802,19 +804,91 @@ class GoogleCalendarService:
         return {"ok": True, "summary": " · ".join(parts),
                 "data": {**view, "meet_link": meet, "notified": notified}}
 
+    # How many events one agenda shows. A read with an end named ("this week") asks for one more
+    # than that, so that a longer list is cut knowingly; an hour range is looked for across the
+    # whole window first.
+    _LIST_SHOWN = 50
+    _LIST_SCANNED = 250
+
+    @staticmethod
+    def _hours(raw) -> tuple | None:
+        """'17:00-18:00' -> (1020, 1080) in minutes of the day, or None when it is not that.
+        '17-18' and '17h-18h' are read too: the same range, written shorter."""
+        m = re.fullmatch(r"\s*(\d{1,2})(?::(\d{2}))?h?\s*-\s*(\d{1,2})(?::(\d{2}))?h?\s*",
+                         str(raw or ""), re.IGNORECASE)
+        if not m:
+            return None
+        h1, m1, h2, m2 = (int(x or 0) for x in m.groups())
+        if h1 > 24 or h2 > 24 or m1 > 59 or m2 > 59:
+            return None
+        lo, hi = h1 * 60 + m1, h2 * 60 + m2
+        return (lo, hi) if lo != hi and lo < 1440 and hi <= 1440 else None
+
+    @staticmethod
+    def _in_hours(view: dict, lo: int, hi: int, clock) -> bool:
+        """Does this event overlap [lo, hi) on any day, read on `clock`? An all-day event never
+        does: a hotel stay is not what he has at 17h."""
+        if view.get("all_day"):
+            return False
+        try:
+            start = datetime.fromisoformat(view.get("start") or "")
+            end = datetime.fromisoformat(view.get("end") or view.get("start") or "")
+        except ValueError:
+            return False
+        if start.tzinfo is None or end.tzinfo is None:
+            return False
+        if clock is not None:
+            start, end = start.astimezone(clock), end.astimezone(clock)
+        if end <= start:
+            end = start + timedelta(minutes=1)
+        span = hi - lo if hi > lo else hi - lo + 1440    # "22:00-02:00" runs past midnight
+        day = start.date() - timedelta(days=1)
+        while day <= end.date():
+            opens = datetime.combine(day, datetime.min.time(), start.tzinfo) + timedelta(minutes=lo)
+            if start < opens + timedelta(minutes=span) and end > opens:
+                return True
+            day += timedelta(days=1)
+        return False
+
     def _list(self, inp: dict) -> ActionResult:
+        hours = self._hours(inp.get("hours"))
+        # With no end named it is "what is coming up": the next ten, as it always was. With one,
+        # the read stopped at ten too and nothing said so: a week's agenda ended on Wednesday
+        # night and read as if Thursday to Sunday were empty.
+        if hours:
+            wanted = self._LIST_SCANNED
+        elif inp.get("time_max"):
+            wanted = self._LIST_SHOWN + 1
+        else:
+            wanted = 10
         params = dict(calendarId=self._cal(), singleEvents=True, orderBy="startTime",
-                      maxResults=10, timeMin=inp.get("time_min") or self._now_iso())
+                      maxResults=wanted, timeMin=inp.get("time_min") or self._now_iso())
         if inp.get("time_max"):
             params["timeMax"] = inp["time_max"]
         items = self._service().events().list(**params).execute().get("items", [])
         views = [self._event_view(e) for e in items]
         try:
-            window_start = datetime.fromisoformat(params["timeMin"]).date()
+            window = datetime.fromisoformat(params["timeMin"])
+            window_start = window.date()
         except (KeyError, ValueError):
-            window_start = None
-        return {"ok": True, "summary": self._agenda(views, window_start) or "No upcoming events.",
-                "data": {"items": views}}
+            window, window_start = None, None
+        data: dict = {}
+        if hours:
+            # The hours are on the clock time_min is written in, which is the one he asked on.
+            clock = window.tzinfo if window is not None else None
+            views = [v for v in views if self._in_hours(v, *hours, clock)]
+            data["hours"] = [f"{m // 60:02d}:{m % 60:02d}" for m in hours]
+        cut = wanted != 10 and len(views) > self._LIST_SHOWN
+        if cut:
+            views = views[:self._LIST_SHOWN]
+            data["cut"] = True
+        if hours and not views:
+            summary = f"Nothing between {data['hours'][0]} and {data['hours'][1]} on those days."
+        else:
+            summary = self._agenda(views, window_start) or "No upcoming events."
+        if cut:
+            summary += f"\n\nOnly the first {self._LIST_SHOWN} events are shown; there are more after these."
+        return {"ok": True, "summary": summary, "data": {"items": views, **data}}
 
     def _find(self, inp: dict) -> ActionResult:
         """Robust prose->event resolver. Full-text pass first (Google `q` matches summary,

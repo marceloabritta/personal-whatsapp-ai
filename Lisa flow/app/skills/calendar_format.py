@@ -60,6 +60,8 @@ _L = {
         "u_video_off": "Remover chamada de vídeo", "u_where_off": "Remover local",
         "u_guests_off": "Remover todos os convidados", "u_title_off": "Remover título",
         "busy": "{owner}, você já tem outro compromisso nesse horário.",
+        "free_hours": "Nada na agenda entre {a} e {b} nesses dias.",
+        "list_cut": "Mostrei só os primeiros {n} eventos; há mais depois destes.",
     },
     "en": {
         "confirm_create": "Confirming", "confirm_update": "Confirming this change",
@@ -80,6 +82,8 @@ _L = {
         "u_video_off": "Remove video call", "u_where_off": "Remove location",
         "u_guests_off": "Remove all guests", "u_title_off": "Remove title",
         "busy": "{owner}, there is another event conflicting with that time slot.",
+        "free_hours": "Nothing on your calendar between {a} and {b} on those days.",
+        "list_cut": "These are only the first {n} events; there are more after them.",
     },
     "es": {
         "confirm_create": "Confirmando", "confirm_update": "Confirmando el cambio",
@@ -99,6 +103,8 @@ _L = {
         "u_video_off": "Quitar videollamada", "u_where_off": "Quitar ubicación",
         "u_guests_off": "Quitar todos los invitados", "u_title_off": "Quitar título",
         "busy": "{owner}, ya tienes otro compromiso a esa hora.",
+        "free_hours": "Nada en la agenda entre las {a} y las {b} esos días.",
+        "list_cut": "Mostré solo los primeros {n} eventos; hay más después de estos.",
     },
 }
 
@@ -539,9 +545,12 @@ def fmt_failure(results: list, state: dict) -> str:
 
 def fmt_list(results: list, state: dict) -> str:
     lang = _lang(state); L = _L[lang]
-    items = (results[0].get("data") or {}).get("items") or []
+    data = results[0].get("data") or {}
+    items = data.get("items") or []
     if not items:
-        return L["empty"]
+        # He asked about certain hours: "nothing on your calendar" would say the days are empty.
+        hours = data.get("hours")
+        return L["free_hours"].format(a=hours[0], b=hours[1]) if hours else L["empty"]
     order: list[str] = []
     by_day: dict[str, list] = {}
     for e in sorted(items, key=lambda e: e.get("start") or ""):
@@ -560,5 +569,10 @@ def fmt_list(results: list, state: dict) -> str:
         by_day[day].append(f"{t} - {e.get('title') or L['untitled']}")
     # The day header is bold (WhatsApp *…* — it has no underline) so each day stands out.
     today = _today(state)
-    return "\n\n".join(f"*{fmt_date(iso, lang, today)}*\n" + "\n".join(by_day[iso[:10]])
-                       for iso in order)
+    out = "\n\n".join(f"*{fmt_date(iso, lang, today)}*\n" + "\n".join(by_day[iso[:10]])
+                      for iso in order)
+    if data.get("cut"):
+        # The read stopped before the end of what he asked for. Unsaid, the days after the last
+        # one shown read as empty.
+        out += "\n\n" + L["list_cut"].format(n=len(items))
+    return out
