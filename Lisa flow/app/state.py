@@ -46,7 +46,7 @@ class MessageState(TypedDict, total=False):
     # rides with a proposal and is dispatched only on the owner's yes — a corrected proposal must
     # never leave a rejected address behind in the real address book. Both are checkpointed, so
     # both are cleared on tag-reset.
-    seen_contacts: dict  # {email: {name, resource_name, n_emails}} surfaced this loop
+    seen_contacts: dict  # {email: {name, resource_name, n_emails, chat_name?}} surfaced this loop
     # {resource_name: view} surfaced this loop; gates contact writes and feeds their cards. Keyed by
     # the card, not the address, because most cards have no email at all.
     seen_people: dict
@@ -59,6 +59,7 @@ class MessageState(TypedDict, total=False):
     participants: list  # [{phone, name}]: the same people but the owner, with their WhatsApp names
     partner_name: Optional[str]  # one-to-one chats: the other person's WhatsApp name, once they have written
     side_effects: list  # side-effect actions stripped this turn (feeds the guest-name renderer)
+    remembered_names: dict  # {email: name} sent with an address this loop; names a guest on a later pass's card
     pending_side_effects: list  # side effects waiting on the same yes as pending_action
     # The card that asked about `pending_action`: {id, ts, text, sig}, where `sig` fingerprints the
     # action it asked about (confirm.action_fingerprint). It is how a fresh tag finds the card in

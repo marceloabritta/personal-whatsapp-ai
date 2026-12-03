@@ -320,6 +320,11 @@ async def test_tool() -> None:
 
 async def test_graph() -> None:
     print("through the graph")
+    # The day the cards are composed on is pinned, like `state()` above pins it for the composers.
+    # Read from the clock, the two card checks below held only until the week of the 2 December
+    # they book: from then on the date line carried "(amanhã)", "(hoje)", "(ontem)".
+    import app.nodes.confirm as confirm_node_module
+    confirm_node_module.today_in = lambda tz: "2026-11-27"
     google, evo, stub, graph = build([], on=True)
     stub.script = [{"lang": "pt", "actions": [create(
         "2026-12-02T10:00:00-08:00", LA, weekday="Wednesday", title="Marcelo & Rafael",

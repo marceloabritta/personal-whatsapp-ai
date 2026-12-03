@@ -15,7 +15,10 @@ is followed: tests/live_group_guests.py. This file holds what the rule stands on
   - which card is theirs, including a learned card reached through a booking link, and only when
     its name agrees (Directory.linked_card / member_card / room);
   - the group line and the IN THIS CHAT lines in the calendar's block, for a small group only;
-  - the contacts skill, called by the calendar, reading the names in the calendar's request.
+  - the contacts skill, called by the calendar, reading the names in the calendar's request;
+  - the name a guest gets on a card other people read. On 2026-11-29 a group saw one of its
+    people listed under the pet name the owner keeps her under: he had typed her address, and
+    the card that holds it is saved under that name.
 
 No network, no Postgres, no key. Every person and number here is made up.
 
@@ -30,9 +33,14 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import asyncio  # noqa: E402
+
+from app.nodes.confirm import confirm_node  # noqa: E402
 from app.nodes.context import _participants  # noqa: E402
 from app.skills import context_block_for, system_prompt_for  # noqa: E402
 from app.skills.calendar import group_line, group_room  # noqa: E402
+from app.skills.calendar_format import compose_create  # noqa: E402
+from app.skills.confirm import FlagConfirm  # noqa: E402
 from app.skills.contacts import contacts_context  # noqa: E402
 from run_contacts_skill import OWNER_NUMBER, book, on_settings, person  # noqa: E402
 
@@ -46,6 +54,9 @@ LINE = "This chat is a group of "
 MARK = "[IN THIS CHAT:"
 BRUNO_MAIL = "bruno@example.com"
 CAIO_MAIL = "caio@example.org"
+LIVIA = "5531955550004"      # her card is saved under a pet name, not the name she writes under
+LIVIA_MAIL = "livia@example.net"
+PET = "Lolo"
 
 
 def check(name: str, cond: bool, detail: str = "") -> None:
@@ -236,11 +247,87 @@ def the_contacts_call() -> None:
           CAIO_MAIL not in (stranger.get("block") or ""), stranger.get("block") or "")
 
 
+def pet_book():
+    d = the_book()
+    pet = {"resource_name": "people/pet", "name": PET, "emails": [LIVIA_MAIL],
+           "phones": [f"+{LIVIA}"], "nicknames": [], "source": "google", "preferred": None,
+           "used_at": None}
+    d.load(list(d._contacts.values()) + [pet], links={f"+{CAIO}": "learned/caio@example.org"})
+    return d
+
+
+def card_for(st: dict, c: dict, guests: list) -> str:
+    """The confirmation card, composed over what this turn's block surfaced."""
+    _blk, patch = context_block_for("calendar", st, c)
+    return compose_create({"task": "calendar.create", "title": "Jantar",
+                           "start": "2026-12-08T19:00:00-03:00", "attendees": guests},
+                          {**st, **patch, "session_lang": "pt"}) or ""
+
+
+class _Quiet:
+    def code(self, *a, **k):
+        pass
+
+
+async def _two_passes(st: dict, c: dict) -> str:
+    """One turn, two passes of the model: the first sends the remember with a read, the second
+    proposes the booking without sending the remember again. The card is the second pass's."""
+    policy = FlagConfirm({"create"}, compose_map={"create": compose_create})
+    _blk, patch = context_block_for("calendar", st, c)
+    base = {**st, **patch, "trace_id": "t", "domain": "calendar", "session_lang": "pt", "messages": []}
+    kw = dict(confirm_policies={"calendar": policy}, settings=c["settings"], reasoner=None,
+              trace=_Quiet(), side_effects={"calendar": {"remember"}}, tools={}, directory=None)
+    first = await confirm_node(
+        {**base, "actions": [{"task": "calendar.find"},
+                             {"task": "calendar.remember", "name": "Livia Prado Nunes",
+                              "email": LIVIA_MAIL}]}, **kw)
+    second = await confirm_node(
+        {**base, **first, "actions": [{"task": "calendar.create", "title": "Jantar",
+                                       "start": "2026-12-08T19:00:00-03:00",
+                                       "attendees": [BRUNO_MAIL, LIVIA_MAIL]}]}, **kw)
+    return second.get("reply_body") or ""
+
+
+def the_card() -> None:
+    print("\nthe name a guest gets on a card other people read")
+    d = pet_book()
+    c = ctx(d)
+    here = state()["participants"] + [{"phone": LIVIA, "name": "Livia Prado Nunes"}]
+    card = card_for(state(participants=here, participant_phones=[OWNER_NUMBER, CAIO, BRUNO, LIVIA]),
+                    c, [BRUNO_MAIL, LIVIA_MAIL])
+    check("someone here is named as she writes, not by the pet name on her card",
+          f"Livia Prado Nunes \u2014 {LIVIA_MAIL}" in card and PET not in card, card)
+    check("a saved name that is the same person's fuller name stays",
+          f"Bruno Almeida Prado \u2014 {BRUNO_MAIL}" in card, card)
+
+    typed = state(turn_text=TRANSCRIPT + f"\nMarcelo: @lisa adicione a Livia\nMarcelo: {LIVIA_MAIL}")
+    sent = asyncio.run(_two_passes(typed, c))
+    check("an address he typed: the name she sent with it earlier in the turn is on the card",
+          f"Livia Prado Nunes \u2014 {LIVIA_MAIL}" in sent and PET not in sent, sent)
+    check("and the others are named as before", f"Bruno Almeida Prado \u2014 {BRUNO_MAIL}" in sent, sent)
+
+    one = card_for(state(remote_jid=jid(LIVIA), chat_kind="contact", phone=LIVIA,
+                         partner_name="Livia Prado Nunes", participants=[],
+                         participant_phones=[OWNER_NUMBER, LIVIA], turn_text="Marcelo: @lisa agendar"),
+                   c, [LIVIA_MAIL])
+    check("in a one-to-one chat she is named as she writes there",
+          f"Livia Prado Nunes \u2014 {LIVIA_MAIL}" in one and PET not in one, one)
+
+    mine = dict(remote_jid=jid(OWNER_NUMBER), chat_kind="contact", phone=OWNER_NUMBER,
+                is_self_chat=True, participants=[], participant_phones=[OWNER_NUMBER],
+                turn_text=f"Marcelo: @lisa jantar com {LIVIA_MAIL}")
+    own = card_for(state(**mine), c, [LIVIA_MAIL])
+    check("in his own chat the saved name stays", f"{PET} \u2014 {LIVIA_MAIL}" in own, own)
+    own2 = asyncio.run(_two_passes(state(**mine), c))
+    check("and stays there on a later pass of the turn", f"{PET} \u2014 {LIVIA_MAIL}" in own2, own2)
+
+
 if __name__ == "__main__":
     who_is_here()
     whose_card()
     the_block()
     the_rule_reaches_the_prompt()
     the_contacts_call()
+    the_card()
     print(f"\n{PASS} passed, {FAIL} failed")
     sys.exit(1 if FAIL else 0)

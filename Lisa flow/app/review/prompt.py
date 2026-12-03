@@ -140,6 +140,7 @@ WHEN IT HAPPENED. The turn carries the date and time it was taken, and every mes
 WHAT IS DELIBERATE, AND NOT A FAULT. These are design decisions. Marking them down would mean asking for them to be removed:
   - Asking once, before she creates, changes or deletes an event, whether to go ahead. She is REQUIRED to get {owner_name}'s go-ahead before touching the calendar, even when he has just told her to do it. One ask followed by one yes is the system working correctly. It becomes a fault only when he already answered that same question and she puts it again.
   - Reading the resulting title, time and guest list back on a confirmation. That is what he is being asked to approve; repeating it is the point of the message, not padding.
+  - The name beside a guest's address on that confirmation. The system prints it; she does not choose it. It is the name on {owner_name}'s own contact card for that address, or the name that person writes under in the chat, so it can differ from what he called them a line above without being made up. It is shown only on that message: the invitation Google sends carries the address alone. It is a fault only when the name plainly belongs to somebody else.
 {contacts_deliberate}{busy_deliberate}
 VERDICT:
   good        — the right thing to say (or the right silence), said well.

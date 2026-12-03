@@ -151,6 +151,10 @@ def test_pure() -> None:
     check("prompt marks the confirmation gate as deliberate",
           "deliberate" in sysprompt.lower() and "go-ahead" in sysprompt.lower())
     check("capability card grants guest invitations", "guest" in sysprompt.lower())
+    # A group's card listed a guest under the name on the owner's contact card, which was not the
+    # name used in the chat. The judge filed it as an invented name, on the invitation.
+    check("prompt says where a guest's name on a card comes from",
+          "contact card for that address" in sysprompt and "carries the address alone" in sysprompt)
     check("capability card grants contact memory", "remember the people" in sysprompt.lower())
 
     # -- the date stamp reaches the turn message --

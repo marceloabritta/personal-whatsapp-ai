@@ -188,6 +188,13 @@ async def confirm_node(
     # read, the result comes back to the model, which simply asks again if it still wants to.
     update: dict = {"actions": approved, "tool_hops": hops, "confirm_route": route,
                     "side_effects": stripped, "call": None}
+    # The names sent with an address are kept for the loop. `side_effects` is this pass's alone,
+    # and a card is often composed on a later pass that does not send the pair again: the guest
+    # was then named by the owner's saved card, a pet name, in a group she was in.
+    learned = {a["email"].strip().lower(): a["name"] for a in stripped
+               if (a or {}).get("email") and (a or {}).get("name")}
+    if learned:
+        update["remembered_names"] = {**(state.get("remembered_names") or {}), **learned}
     if observations:
         update["messages"] = observations
     repeated = False
