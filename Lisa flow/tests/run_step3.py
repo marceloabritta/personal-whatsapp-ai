@@ -1616,6 +1616,69 @@ async def hours_checks() -> None:
           '"hours"' in system_prompt_for("calendar", Settings()))
 
 
+async def asked_days_checks() -> None:
+    """On 2026-11-30 he asked "e quinta e sexta?". She read both days and showed Thursday's
+    events; Friday had none, so it was not on the agenda at all, and the answer read as if she
+    had skipped it."""
+    print("\nthe days he asked about, when one of them is empty")
+    from app.skills.calendar_format import fmt_list
+
+    stay = {"id": "S1", "summary": "Hotel", "start": {"date": "2026-11-30"},
+            "end": {"date": "2026-12-04"}}
+    thursday = [stay,
+                _ev("Q1", "Almoco", "2026-12-03T13:30:00-03:00", "2026-12-03T14:30:00-03:00"),
+                _ev("Q2", "Call", "2026-12-03T17:45:00-03:00", "2026-12-03T18:15:00-03:00"),
+                _ev("Q3", "Voo", "2026-12-03T22:30:00-03:00", "2026-12-04T06:00:00-03:00")]
+    two_days = {"time_min": "2026-12-03T00:00:00-03:00", "time_max": "2026-12-05T00:00:00-03:00"}
+    st = {"session_lang": "pt"}
+
+    r = await _cal_handler(thursday).run("list", dict(two_days))
+    card = fmt_list([r], st)
+    check("[days] the empty day he asked about has its line, saying nothing is booked",
+          card.endswith("*04/dez - Sexta*\nNada marcado."), card)
+    check("[days] the day with events reads as before",
+          "*03/dez - Quinta*\n13:30 - Almoco\n17:45 - Call\n22:30 - Voo" in card, card)
+    check("[days] the end of the window is not a day he asked about", "05/dez" not in card, card)
+    check("[days] an event that began before the window stays under its own day, first",
+          card.startswith("*30/nov - Segunda*"), card)
+    check("[days] in each language", all(
+        fmt_list([r], {"session_lang": lang}).count("\n\n") == card.count("\n\n")
+        and fmt_list([r], {"session_lang": lang}).splitlines()[-1]
+        for lang in ("en", "es")))
+
+    late = {"time_min": "2026-12-03T00:00:00-03:00", "time_max": "2026-12-04T23:59:59-03:00"}
+    r = await _cal_handler(thursday).run("list", late)
+    check("[days] a window that ends on the day's last second covers that day and no more",
+          fmt_list([r], st) == card, fmt_list([r], st))
+
+    r = await _cal_handler(thursday).run("list", {"time_min": two_days["time_min"]})
+    plain = fmt_list([r], st)
+    check("[days] what is coming up, with no end named, lists only days with events",
+          "Sexta" not in plain and "Nada marcado" not in plain and "Quinta" in plain, plain)
+
+    r = await _cal_handler([]).run("list", dict(two_days))
+    check("[days] nothing at all in the window is still the one empty line",
+          fmt_list([r], st) == fmt_list([{"data": {"items": []}}], st))
+
+    month = {"time_min": "2026-12-03T00:00:00-03:00", "time_max": "2026-12-11T00:00:00-03:00"}
+    r = await _cal_handler(thursday).run("list", month)
+    check("[days] past a week of days, only the days with events", "Nada marcado" not in fmt_list([r], st))
+    week = {"time_min": "2026-12-03T00:00:00-03:00", "time_max": "2026-12-10T00:00:00-03:00"}
+    r = await _cal_handler(thursday).run("list", week)
+    check("[days] a week of days: each of the six empty ones has its line",
+          fmt_list([r], st).count("Nada marcado.") == 6, fmt_list([r], st))
+
+    r = await _cal_handler(thursday).run("list", {**two_days, "hours": "17:00-18:00"})
+    check("[days] an hour-range read keeps to what is inside the hours",
+          "Nada marcado" not in fmt_list([r], st) and "Call" in fmt_list([r], st), fmt_list([r], st))
+
+    many = [_ev(f"M{i}", f"Evento {i}", f"2026-12-03T{i // 4:02d}:{15 * (i % 4):02d}:00-03:00",
+                f"2026-12-03T{i // 4:02d}:{15 * (i % 4) + 10:02d}:00-03:00") for i in range(60)]
+    r = await _cal_handler(many).run("list", dict(two_days))
+    check("[days] a list that was cut does not call the days after the cut empty",
+          r["data"].get("cut") is True and "Nada marcado" not in fmt_list([r], st))
+
+
 def _finish() -> None:
     print(f"\n{_checks['pass']} passed, {_checks['fail']} failed")
     sys.exit(1 if _checks["fail"] else 0)
@@ -1633,4 +1696,5 @@ if __name__ == "__main__":
     message_clock_checks()
     asyncio.run(quoted_reply_checks())
     asyncio.run(hours_checks())
+    asyncio.run(asked_days_checks())
     _finish()
