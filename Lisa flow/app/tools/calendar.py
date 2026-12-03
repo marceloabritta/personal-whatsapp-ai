@@ -878,6 +878,9 @@ class GoogleCalendarService:
             clock = window.tzinfo if window is not None else None
             views = [v for v in views if self._in_hours(v, *hours, clock)]
             data["hours"] = [f"{m // 60:02d}:{m % 60:02d}" for m in hours]
+        if inp.get("time_min") and inp.get("time_max"):
+            # The days he asked about, for the agenda: a day with nothing on it gets its line too.
+            data["window"] = {"time_min": inp["time_min"], "time_max": inp["time_max"]}
         cut = wanted != 10 and len(views) > self._LIST_SHOWN
         if cut:
             views = views[:self._LIST_SHOWN]

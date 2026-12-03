@@ -17,7 +17,7 @@ from ..tools.calendar import changes, guest_key, guest_set, is_date_only, resolv
 from ..zones import zone_label, zone_of
 
 import zlib
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 LANGS = {"pt", "en", "es"}
 
@@ -61,6 +61,7 @@ _L = {
         "u_guests_off": "Remover todos os convidados", "u_title_off": "Remover título",
         "busy": "{owner}, você já tem outro compromisso nesse horário.",
         "free_hours": "Nada na agenda entre {a} e {b} nesses dias.",
+        "day_free": "Nada marcado.",
         "list_cut": "Mostrei só os primeiros {n} eventos; há mais depois destes.",
     },
     "en": {
@@ -83,6 +84,7 @@ _L = {
         "u_guests_off": "Remove all guests", "u_title_off": "Remove title",
         "busy": "{owner}, there is another event conflicting with that time slot.",
         "free_hours": "Nothing on your calendar between {a} and {b} on those days.",
+        "day_free": "Nothing booked.",
         "list_cut": "These are only the first {n} events; there are more after them.",
     },
     "es": {
@@ -104,6 +106,7 @@ _L = {
         "u_guests_off": "Quitar todos los invitados", "u_title_off": "Quitar título",
         "busy": "{owner}, ya tienes otro compromiso a esa hora.",
         "free_hours": "Nada en la agenda entre las {a} y las {b} esos días.",
+        "day_free": "Nada agendado.",
         "list_cut": "Mostré solo los primeros {n} eventos; hay más después de estos.",
     },
 }
@@ -543,6 +546,31 @@ def fmt_failure(results: list, state: dict) -> str:
     return _L[lang]["failed_transient"]
 
 
+def _asked_days(data: dict) -> list:
+    """The days of the window he asked about, as ISO dates, when he asked about specific days:
+    a start and an end, at most a week of them. [] for anything else.
+
+    The agenda printed only the days that had something on them. Asked "e quinta e sexta?" with
+    a free Friday, it showed Thursday alone, and he could not tell a free day from one she had
+    not read. Not for a list that was cut (the days past the cut are unread, not free), nor for
+    an hour range, where a day with nothing in those hours is not a day with nothing booked."""
+    window = data.get("window") or {}
+    if data.get("cut") or data.get("hours"):
+        return []
+    try:
+        first = datetime.fromisoformat(window["time_min"])
+        last = datetime.fromisoformat(window["time_max"])
+        if last <= first:
+            return []
+    except (KeyError, TypeError, ValueError):
+        return []
+    # The end is exclusive: a window that ends at midnight does not reach into that day.
+    n = ((last - timedelta(microseconds=1)).date() - first.date()).days + 1
+    if not 1 <= n <= 7:
+        return []
+    return [(first.date() + timedelta(days=i)).isoformat() for i in range(n)]
+
+
 def fmt_list(results: list, state: dict) -> str:
     lang = _lang(state); L = _L[lang]
     data = results[0].get("data") or {}
@@ -568,6 +596,13 @@ def fmt_list(results: list, state: dict) -> str:
             t = fmt_time(iso, lang)
         by_day[day].append(f"{t} - {e.get('title') or L['untitled']}")
     # The day header is bold (WhatsApp *…* — it has no underline) so each day stands out.
+    for day in _asked_days(data):
+        if day not in by_day:
+            by_day[day] = [L["day_free"]]
+            order.append(day)
+    # By day: an asked day with nothing on it goes where it falls. Days with events were already
+    # in this order.
+    order.sort(key=lambda iso: iso[:10])
     today = _today(state)
     out = "\n\n".join(f"*{fmt_date(iso, lang, today)}*\n" + "\n".join(by_day[iso[:10]])
                       for iso in order)
