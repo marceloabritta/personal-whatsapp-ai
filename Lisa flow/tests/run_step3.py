@@ -648,7 +648,8 @@ class _Events:
                 return (e.get("summary", "") + " " + (e.get("location") or "") + " "
                         + " ".join(a.get("email", "") for a in e.get("attendees") or [])).lower()
             items = [e for e in items if q.lower() in hay(e)]
-        return _Req({"items": items})
+        # Google returns at most maxResults, in order.
+        return _Req({"items": items[:kw.get("maxResults") or 250]})
 
     def insert(self, **kw):
         self.calls.append(("insert", kw))
@@ -1117,8 +1118,9 @@ async def allday_checks() -> None:
 
     # --- 1-2. the schema budget, and the field that paid for it --------------------------
     sch = output_schema_for("calendar")
-    check("[budget] optionals == 23 (<= the live-verified cap of 24)",
-          count_optionals(sch) == 23, detail=f"count={count_optionals(sch)}")
+    # 24 since `hours` on list: the cap itself. The next optional field has to replace one.
+    check("[budget] optionals == 24 (the live-verified cap of 24)",
+          count_optionals(sch) == 24, detail=f"count={count_optionals(sch)}")
     check("[budget] unions unchanged at 8", count_unions(sch) == 8)
     check("[budget] NO `confirmed` field anywhere — approval is _approved_by",
           "confirmed" not in json.dumps(sch))
@@ -1519,6 +1521,101 @@ async def quoted_reply_checks() -> None:
           st.get("quoted_text_id") is None and st.get("quoted_audio_id") == "VOICE")
 
 
+async def hours_checks() -> None:
+    """On 2026-11-30 he asked what he had "entre 17 e 18hrs ... todos os dias dessa semana". A
+    read took one start and one end, so she read the whole week, and the read stopped at ten
+    events without saying so: the agenda he got ran from Sunday to Wednesday night, flights and
+    hotel included, and said nothing of Thursday onwards."""
+    print("\nan hour range across several days, and a long agenda")
+    from app.skills import output_schema_for, system_prompt_for
+    from app.skills.calendar_format import fmt_list
+
+    def day(n: int, hhmm: str) -> str:
+        return f"2026-12-{n:02d}T{hhmm}:00-03:00"
+
+    week = [{"id": "H0", "summary": "Hotel", "start": {"date": "2026-11-29"},
+             "end": {"date": "2026-12-05"}}]
+    # Two events a day from Monday 30/11 to Saturday 05/12, none of them in the late afternoon...
+    for i, n in enumerate((0, 1, 2, 3, 4, 5)):
+        d = f"2026-11-30T" if n == 0 else None
+        nine = (d + "09:00:00-03:00") if d else day(n, "09:00")
+        ten = (d + "10:00:00-03:00") if d else day(n, "10:00")
+        noon = (d + "12:00:00-03:00") if d else day(n, "12:00")
+        one = (d + "13:00:00-03:00") if d else day(n, "13:00")
+        week += [_ev(f"A{i}", f"Manha {i}", nine, ten), _ev(f"B{i}", f"Almoco {i}", noon, one)]
+    # ...and three that touch 17:00-18:00: inside it, running into it, and ending as it starts.
+    week += [_ev("T1", "Call tarde", day(1, "17:00"), day(1, "17:30")),
+             _ev("T2", "Reuniao longa", day(4, "16:30"), day(4, "17:30")),
+             _ev("T3", "Acaba as 17", day(3, "16:00"), day(3, "17:00")),
+             _ev("T4", "Comeca as 18", day(3, "18:00"), day(3, "19:00"))]
+    week.sort(key=lambda e: e["start"].get("dateTime") or e["start"]["date"])
+    window = {"time_min": "2026-11-30T00:00:00-03:00", "time_max": "2026-12-06T23:59:59-03:00"}
+    st = {"session_lang": "pt"}
+
+    r = await _cal_handler(week).run("list", {**window, "hours": "17:00-18:00"})
+    titles = [v["title"] for v in r["data"]["items"]]
+    check("[hours] only what falls inside the hours, on any day of the window",
+          titles == ["Call tarde", "Reuniao longa"], str(titles))
+    check("[hours] an event that runs into the range counts", "Reuniao longa" in titles)
+    check("[hours] one that ends as it starts, or starts as it ends, does not",
+          "Acaba as 17" not in titles and "Comeca as 18" not in titles)
+    check("[hours] a whole-day event does not answer an hour question", "Hotel" not in titles)
+    check("[hours] the model reads the same filtered list",
+          "Call tarde" in r["summary"] and "Manha" not in r["summary"] and "Hotel" not in r["summary"],
+          r["summary"])
+    card = fmt_list([r], st)
+    check("[hours] and so does he", "Call tarde" in card and "Reuniao longa" in card
+          and "Manha" not in card and "Hotel" not in card, card)
+
+    r = await _cal_handler(week).run("list", {**window, "hours": "20:00-21:00"})
+    free = fmt_list([r], st)
+    check("[hours] nothing in those hours: she says the hours are free, not that the agenda is empty",
+          r["data"]["items"] == [] and "20:00" in free and "21:00" in free
+          and free != fmt_list([{"data": {"items": []}}], st), free)
+    check("[hours] and the model is told the same", "20:00" in r["summary"], r["summary"])
+    check("[hours] in each language", all(
+        "20:00" in fmt_list([r], {"session_lang": lang}) for lang in ("pt", "en", "es")))
+
+    short = await _cal_handler(week).run("list", {**window, "hours": "17h-18h"})
+    check("[hours] the range written shorter is the same range",
+          [v["title"] for v in short["data"]["items"]] == titles)
+    r = await _cal_handler(week).run("list", {**window, "hours": "17h às 18h"})
+    check("[hours] hours she cannot read are not a filter: the whole window comes back",
+          len(r["data"]["items"]) == len(week), str(len(r["data"]["items"])))
+
+    r = await _cal_handler(week).run("list", dict(window))
+    check("[list] a week read is no longer cut at ten events",
+          len(r["data"]["items"]) == len(week) and "Hotel" in fmt_list([r], st)
+          and "Almoco 5" in fmt_list([r], st), str(len(r["data"]["items"])))
+    check("[list] and a list shown whole says nothing about a cut", not r["data"].get("cut"))
+
+    many = [_ev(f"M{i}", f"Evento {i}", f"2026-12-{1 + i // 4:02d}T{8 + i % 4:02d}:00:00-03:00",
+                f"2026-12-{1 + i // 4:02d}T{8 + i % 4:02d}:30:00-03:00") for i in range(70)]
+    r = await _cal_handler(many).run("list", dict(window))
+    long_card = fmt_list([r], st)
+    check("[list] a longer one is cut at fifty, and says so to him and to the model",
+          len(r["data"]["items"]) == 50 and r["data"].get("cut") is True
+          and long_card != fmt_list([{"data": {"items": r["data"]["items"]}}], st)
+          and "50" in long_card.splitlines()[-1] and "50" in r["summary"].splitlines()[-1],
+          long_card[-200:])
+    r = await _cal_handler(many).run("list", {**window, "hours": "08:00-09:00"})
+    check("[hours] the filter runs before the cut", len(r["data"]["items"]) == 18
+          and not r["data"].get("cut"), str(len(r["data"]["items"])))
+
+    h = _cal_handler(many)
+    r = await h.run("list", {})
+    check("[list] what is coming up, with no end named, is still the next ten",
+          len(r["data"]["items"]) == 10 and not r["data"].get("cut"))
+
+    sch = output_schema_for("calendar")
+    branch = next(b for b in sch["properties"]["actions"]["items"]["anyOf"]
+                  if b["properties"]["task"]["const"] == "calendar.list")
+    check("[hours] the list action has the field, optional",
+          "hours" in branch["properties"] and "hours" not in branch.get("required", []))
+    check("[hours] and the instructions say when to send it",
+          '"hours"' in system_prompt_for("calendar", Settings()))
+
+
 def _finish() -> None:
     print(f"\n{_checks['pass']} passed, {_checks['fail']} failed")
     sys.exit(1 if _checks["fail"] else 0)
@@ -1535,4 +1632,5 @@ if __name__ == "__main__":
     asyncio.run(allday_checks())
     message_clock_checks()
     asyncio.run(quoted_reply_checks())
+    asyncio.run(hours_checks())
     _finish()

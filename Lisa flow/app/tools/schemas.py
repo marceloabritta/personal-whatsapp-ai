@@ -59,10 +59,12 @@ CREATE = _verb(
     },
 )
 
-# list — the plain agenda read; no required fields.
+# list — the plain agenda read; no required fields. "hours" is an hour range on each day of the
+# window ("17:00-18:00"): the read had one start and one end, so "what do I have between 17 and 18
+# every day this week" could only be asked as the whole week. It is the 24th optional of 24.
 LIST = _verb(
     [],
-    {"time_min": _STR, "time_max": _STR},
+    {"time_min": _STR, "time_max": _STR, "hours": _STR},
 )
 
 # find — the robust prose->event_id resolver; no required fields (the model fills what it inferred).
@@ -105,7 +107,8 @@ DELETE = _verb(
 
 # remember — the address-book write. EVERY field is required, so this branch adds ZERO to both
 # enforced-schema caps (a branch contributes len(properties) - len(required) optionals, and no
-# anyOf/array here). Verified against the live fan-out: 8/16 unions, 23/24 optionals, unchanged.
+# anyOf/array here). Verified against the live fan-out: 8/16 unions, 23/24 optionals, unchanged
+# (24/24 since `hours` on list).
 # It is a side-effect verb: stripped at the confirm node, never executed, never rendered.
 REMEMBER = _verb(
     ["name", "email"],
