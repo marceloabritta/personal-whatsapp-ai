@@ -156,6 +156,19 @@ def test_pure() -> None:
     check("prompt says where a guest's name on a card comes from",
           "contact card for that address" in sysprompt and "carries the address alone" in sysprompt)
     check("capability card grants contact memory", "remember the people" in sysprompt.lower())
+    # In a one-to-one chat she asked the other person for their e-mail before the card, he typed
+    # it and the card followed. The judge filed the question as stalling on an address the booking
+    # did not need: nothing told it that the people of the chat are guests by default.
+    check("prompt says the people of the chat are guests by default",
+          "is with the person he is talking to" in sysprompt
+          and "the people of a small group" in sysprompt and "guests by default" in sysprompt)
+    check("prompt says one question for a missing address comes before the card",
+          "asks for it ONCE, before any card" in sysprompt
+          and "either of them may answer" in sysprompt)
+    check("prompt keeps what is still a fault about that question",
+          "asking again after the address was given" in sysprompt
+          and "already on file" in sysprompt and "plainly his own" in sysprompt
+          and "chat with himself or a big group" in sysprompt)
 
     # -- the date stamp reaches the turn message --
     import datetime as _dt
@@ -521,7 +534,7 @@ def test_sent_files() -> None:
     check("and not when it is off",
           "[sent a file: PDF]" not in Judge(Settings(**base, HISTORY_ENABLED=False))._system)
     check("the rubric changed, so its version did",
-          Settings.model_fields["review_judge_version"].default == "v6")
+          Settings.model_fields["review_judge_version"].default == "v7")
 
 
 def test_judge_key() -> None:

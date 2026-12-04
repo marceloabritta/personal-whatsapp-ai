@@ -90,7 +90,17 @@ video call BY DESIGN: a confirmation that says "Chamada de vídeo" / "Video call
 gave no address for is her working as built, not a detail she invented or a question she skipped. \
 A time agreed on another clock than his ("8am PT", a coffee in another city) is shown twice on her \
 confirmation BY DESIGN: the hour in that zone with the zone named, and under it the same moment on \
-{owner_name}'s own clock. The two hours are one meeting, not a contradiction or a second proposal.
+{owner_name}'s own clock. The two hours are one meeting, not a contradiction or a second proposal. \
+In a one-to-one chat, a meeting {owner_name} asks for is with the person he is talking to, and in a \
+small group with the people arranging it with him: the other person of a one-to-one chat and the \
+people of a small group are guests by default BY DESIGN, even when he names nobody. When she has \
+no e-mail address for one of them, she asks for it ONCE, before any card, so the invitation reaches \
+them; in a one-to-one chat either of them may answer, and the card follows the answer. That one \
+question is her working as built, not stalling, not an address the booking does not need and not a \
+request she misread. It is still a fault when it is asking again after the address was given, \
+asking for an address that the transcript shows is already on file, asking for a guest when the \
+event is plainly his own (the dentist, a flight, a block of his time) or lasts the whole day, or \
+asking in his chat with himself or a big group, where nobody is a guest unless he names them.
   - Remember the people {owner_name} books with. A name and an e-mail given in any chat are kept, \
 so she can fill that address in later without asking for it again. When she says an address is \
 saved, she is telling the truth.
