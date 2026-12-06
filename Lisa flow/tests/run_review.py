@@ -169,6 +169,20 @@ def test_pure() -> None:
           "asking again after the address was given" in sysprompt
           and "already on file" in sysprompt and "plainly his own" in sysprompt
           and "chat with himself or a big group" in sysprompt)
+    # In his own chat he wrote "setup" after the tag and she showed her settings menu, two
+    # numbered areas. The judge filed it as a menu of settings she made up: its list of what she
+    # can do never mentioned setup.
+    check("prompt says setup in his own chat opens her settings",
+          'the word "setup" after the tag opens her settings' in sysprompt
+          and "numbered menu" in sysprompt and "the system builds" in sysprompt)
+    check("prompt names the two things set there",
+          "automatic transcription of voice notes" in sysprompt
+          and "defaults for meetings" in sysprompt and "saved places" in sysprompt)
+    check("prompt says a bare number answers that menu",
+          "A bare number or a short phrase" in sysprompt)
+    check("prompt keeps what is still a fault in setup",
+          "a setting outside those two areas" in sysprompt
+          and "a change the chat does not bear out" in sysprompt)
 
     # -- the date stamp reaches the turn message --
     import datetime as _dt
@@ -534,7 +548,7 @@ def test_sent_files() -> None:
     check("and not when it is off",
           "[sent a file: PDF]" not in Judge(Settings(**base, HISTORY_ENABLED=False))._system)
     check("the rubric changed, so its version did",
-          Settings.model_fields["review_judge_version"].default == "v7")
+          Settings.model_fields["review_judge_version"].default == "v9")
 
 
 def test_judge_key() -> None:
