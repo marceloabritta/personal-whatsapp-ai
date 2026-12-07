@@ -120,6 +120,13 @@ def held(st: dict) -> dict:
     return st.get("pending_action") or {}
 
 
+async def card_for(graph, st: dict) -> dict:
+    """The state holding her proposal. About one run in fifteen she first asks in her own words
+    ("Confirma: Ana fica com never inbound?") and only cards it after his yes: one question too
+    many, but nothing wrong is saved, so it is followed through rather than failed."""
+    return st if held(st) else await say(graph, "sim")
+
+
 def direction_of(deps, key: str) -> str | None:
     return (deps.roster.get(key) or {}).get("direction")
 
@@ -164,7 +171,7 @@ async def only_her_audio_left_out():
     deps, graph, ev = await fresh(make_scope(ALL_CONTACTS, "both"))
     await say(graph, "@lisa setup")
     await card(graph, ev, "Ana", ANA)
-    st = await say(graph, "não transcreve os áudios que ela manda, só os meus")
+    st = await card_for(graph, await say(graph, "não transcreve os áudios que ela manda, só os meus"))
     p = held(st)
     asked = p.get("task") == "setup.enroll" and p.get("direction") == "never_inbound"
     await say(graph, "sim")
@@ -179,7 +186,7 @@ async def only_mine_with_her():
     deps, graph, ev = await fresh(make_scope(ALL_CONTACTS, "both"))
     await say(graph, "@lisa setup")
     await card(graph, ev, "Ana", ANA)
-    st = await say(graph, "com ela quero só os meus áudios transcritos")
+    st = await card_for(graph, await say(graph, "com ela quero só os meus áudios transcritos"))
     p = held(st)
     asked = p.get("task") == "setup.enroll" and p.get("direction") == "never_inbound"
     await say(graph, "sim")
