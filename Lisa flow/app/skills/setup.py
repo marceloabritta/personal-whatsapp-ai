@@ -18,13 +18,17 @@ from __future__ import annotations
 import difflib
 import unicodedata
 
-from ..roster import normalize_scope
+from ..roster import (
+    BOTH, EXCEPTIONS, INBOUND, OUTBOUND, is_exception, normalize_direction, normalize_scope,
+    scope_for_kind,
+)
 from ..tools.setup import DESCRIBE, GUIDANCE, PRESETS_GUIDANCE, RosterService
 from ..tools.setup_schemas import SETUP_TASK_SCHEMAS
 from .base import Skill
 from .confirm import FlagConfirm
 from .render import LLMReadback, Programmatic
 from .setup_format import (
+    label_of, scope_label, target_key,
     compose_enroll, compose_remove, compose_remove_place, compose_save_place,
     compose_set_presets, compose_update, resolve_target,
     fmt_enroll, fmt_failure, fmt_help, fmt_list, fmt_menu, fmt_remove, fmt_remove_place,
@@ -146,6 +150,106 @@ def setup_resolve_gate(verb: str, inputs: dict, state: dict):
     return patched, None
 
 
+# --- the look before a card: would this change anything? --------------------------------------
+#
+# A chat's own direction ADDS to the blanket rule for its kind. So under "all contacts: in & out",
+# setting one contact to "outbound" changes nothing at all — yet it is exactly what "with her, only
+# my audio" sounds like, and the live model sent it for that sentence in one run out of five, to a
+# card he would have approved and a chat that went on being transcribed both ways. The guidance
+# says which value means it; this is the part that does not depend on the guidance being read.
+
+NO_EFFECT = "changes nothing"
+
+
+def _sides(direction: str | None) -> set:
+    return {INBOUND, OUTBOUND} if direction == BOTH else ({direction} if direction else set())
+
+
+def _transcribed(rule: str | None, blanket: str | None) -> set:
+    """The sides of a chat that get transcribed, given its own setting and the blanket rule."""
+    if is_exception(rule):
+        return _sides(blanket) - _sides(EXCEPTIONS[rule])
+    return _sides(blanket) | _sides(rule)
+
+
+def _role_text(m) -> tuple[str, str]:
+    if isinstance(m, dict):
+        role, content = m.get("role", "user"), m.get("content")
+    else:
+        role = "assistant" if getattr(m, "type", "") == "ai" else "user"
+        content = getattr(m, "content", "")
+    return role, content if isinstance(content, str) else ""
+
+
+def _told_and_answered(state: dict, tag: str) -> bool:
+    """She was held back on this very write, has spoken since, and it is proposed again: he was
+    told it changes nothing and wants the chat listed all the same."""
+    noted = False
+    for m in state.get("messages") or []:
+        role, text = _role_text(m)
+        if role == "assistant":
+            if noted:
+                return True
+        elif text.startswith("[setup.") and tag in text:
+            noted = True
+    return False
+
+
+async def setup_no_effect_check(action: dict, state: dict, ctx: dict) -> dict | None:
+    """Before an enrol/update card: does the blanket rule already cover all of it?
+    (FlagConfirm.precheck — None when there is nothing to look at.)
+
+    Held back only when the write would leave the chat transcribed exactly as it is now AND the
+    blanket rule alone accounts for that. Anything that moves a side — an exception, a direction
+    the blanket rule lacks, an exception being lifted — goes to its card as before."""
+    verb = (action.get("task") or "").partition(".")[2]
+    roster = getattr(ctx.get("handler"), "roster", None)
+    direction = normalize_direction(action.get("direction"))
+    if verb not in ("enroll", "update") or roster is None or direction is None \
+            or is_exception(direction):
+        return None
+    key = target_key(action, state)
+    if not key or normalize_scope(key):
+        return None
+    view = (state.get("seen_chats") or {}).get(key) or {}
+    current = roster.get(key) or {}
+    kind = current.get("kind") or view.get("kind") or "contact"
+    scope_key = scope_for_kind(kind)
+    blanket = (roster.get(scope_key) or {}).get("direction")
+    if not blanket or not _sides(direction) <= _sides(blanket):
+        return None
+    if _transcribed(direction, blanket) != _transcribed(current.get("direction"), blanket):
+        return None
+    tag = f"[no-effect {key} {direction}]"
+    trace = {"blanket": blanket, "direction": direction}
+    if _told_and_answered(state, tag):
+        return {"hold": False, "trace": {**trace, "anyway": True}}
+
+    name = action.get("label") or current.get("label") or view.get("label") or key
+    owner = getattr(ctx.get("settings"), "owner_name", "the owner")
+    pt = (state.get("session_lang") or state.get("lang") or "en")[:2].lower() == "pt"
+    scope_en = scope_label(scope_key, "en")
+    d, b = label_of(direction), label_of(blanket)
+    note = (
+        f"{tag} This {NO_EFFECT}. {scope_en} is already {b}, and a chat's own direction only "
+        f"ADDS to that — so with {name} set to {d}, both sides of that chat would be transcribed "
+        f"exactly as they are now. If {owner} wants only ONE side transcribed there, that is an "
+        f'exception: emit the same action NOW with direction "never_inbound" (the other side\'s '
+        f'audio is left out, his own is kept) or "never_outbound" (his own is left out, theirs '
+        f"is kept), and say nothing — the system shows him the card and asks. "
+        f"If he only wants the chat listed in its own right, tell him in one line that it "
+        f"{NO_EFFECT} while {scope_en} is on and ask whether to add it anyway; when he says yes, "
+        f"emit this same action again."
+    )
+    scope_own = scope_label(scope_key, "pt" if pt else "en")
+    say = (f"*{scope_own}* já está em {b}, então colocar {name} em {d} não muda nada. Para "
+           f'deixar um lado de fora nessa conversa, diga "never inbound" ou "never outbound".'
+           if pt else
+           f"*{scope_own}* is already {b}, so setting {name} to {d} changes nothing. To leave a "
+           f'side out for this chat, say "never inbound" or "never outbound".')
+    return {"hold": True, "note": note, "say": say, "trace": trace}
+
+
 SETUP = Skill(
     name="setup",
     kind="local",
@@ -162,6 +266,7 @@ SETUP = Skill(
         compose_map={"enroll": compose_enroll, "update": compose_update,
                      "remove": compose_remove, "set_presets": compose_set_presets,
                      "save_place": compose_save_place, "remove_place": compose_remove_place},
+        precheck=setup_no_effect_check,
     ),
     # Everything renders programmatically except `resolve`: "which of these two groups?" is
     # judgment, so that one keeps the model.

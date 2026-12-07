@@ -19,7 +19,8 @@ from ..presets import (
     MAX_ADDRESS, MAX_MINUTES, MAX_NAME, MEETING_MINUTES, MIN_MINUTES, NOTIFY_GUESTS, VIDEO_CALL,
 )
 from ..roster import (
-    SCOPE_KIND, make_rule, make_scope, normalize_direction, normalize_scope,
+    SCOPE_KIND, is_exception, make_rule, make_scope, normalize_direction, normalize_scope,
+    scope_for_kind, sections,
 )
 from ..whatsapp import chat_kind
 from .base import ActionResult
@@ -27,8 +28,8 @@ from .base import ActionResult
 log = logging.getLogger("mary.setup")
 
 DESCRIBE = ("Configure which chats have their voice notes transcribed automatically — one at a "
-            "time, or all contacts / all groups at once. {owner_name}'s setup, available only in "
-            "his chat with himself.")
+            "time, or all contacts / all groups at once, with exceptions for the chats to "
+            "leave out. {owner_name}'s setup, available only in his chat with himself.")
 
 GUIDANCE = """You are running SETUP: {owner_name} is configuring how his assistant behaves. This only ever happens in his chat with himself, so there is no one else in the conversation and no one else to consider.
 
@@ -48,14 +49,23 @@ How a chat is named, and this is not negotiable:
 
 **Blanket rules.** Besides individual chats, two defaults cover whole categories: `all_contacts` (every 1:1) and `all_groups` (every group). Set one by using it as the `chat_key`: `setup.enroll` with `chat_key: "all_contacts"`, `direction: "outbound"`. Clear it with `setup.remove` and the same key.
 
-A chat's own rule and the blanket rule for its kind ADD UP — either one covering a direction is enough. So "all_contacts: outbound" plus "Mãe: in & out" means everyone gets {owner_name}'s audio written out, and Mãe's own audio comes back as well. Setting a chat does NOT switch the blanket rule off for it. If {owner_name} asks for something that would need a chat EXCLUDED from a blanket rule, say plainly that it is not possible yet — clearing the blanket rule is the only way — rather than pretending it worked.
+A chat's own rule and the blanket rule for its kind ADD UP — either one covering a direction is enough. So "all_contacts: outbound" plus "Mãe: in & out" means everyone gets {owner_name}'s audio written out, and Mãe's own audio comes back as well. Setting a chat to one of the three directions does NOT switch the blanket rule off for it.
+
+**Exceptions.** To leave a chat OUT of a blanket rule, set that chat to one of three further values of `direction`:
+
+- `"never"` — no audio in that chat is transcribed automatically
+- `"never_inbound"` — the other person's audio is not; {owner_name}'s own still follows the blanket rule
+- `"never_outbound"` — {owner_name}'s audio is not; the other person's still follows the blanket rule
+
+An exception is set the same way as any direction: `setup.enroll` for a chat named by a forwarded card or a resolved group, `setup.update` for a row already on the list ("edit 3 to never"). When he says a chat should not be transcribed — an exception, left out, skipped, "except Mãe" — and names no direction, it is `"never"`: do not ask which. NARROWING one chat is an exception too. With a blanket rule on, "with her, only my audio" / "não transcreve os dela, só os meus" is `"never_inbound"`, and "only hers, not mine" is `"never_outbound"` — NOT `"outbound"` or `"inbound"`: those add to the blanket rule, so they would leave everything transcribed exactly as before. These three are NOT lines of the numbered list above; that list stays three lines, and a bare digit never means an exception. Write them as "never", "never inbound", "never outbound". An exception belongs to ONE chat: `all_contacts` and `all_groups` can never take a never value — to turn a blanket rule off, clear it with `setup.remove`. `setup.remove` on an exception drops the exception, so that chat follows the blanket rule again.
 
 **When he asks to add something without saying what** — "add", "how do I add a group", "how does this work" — call `setup.help` and NOTHING else. It answers with the whole how-to in one message: the contact card, the group name, the blanket rules, and the three directions. Do not write that explanation yourself and do not give him half of it; the verb exists so the answer is the same every time.
 
 Working with the list:
 
-- `setup.list` shows everything configured — blanket rules, then contacts, then groups, under separate titles but numbered in one continuous sequence. Those numbers are handles: after a list, "edit 5 to outbound" or "remove 2" targets a row by `ordinal`. Pass the number he said as `ordinal` — do not try to reconstruct a chat_key from it.
+- `setup.list` shows everything configured — blanket rules, then contacts, then groups, then exceptions, under separate titles but numbered in one continuous sequence. Those numbers are handles: after a list, "edit 5 to outbound" or "remove 2" targets a row by `ordinal`. Pass the number he said as `ordinal` — do not try to reconstruct a chat_key from it.
 - Opening setup with nothing else to do: show the menu and the current list together, so he sees the state immediately.
+- When he picks Transcription from the menu, or asks to see the list at any point, call `setup.list` with `item: "transcription"` — never type the list out yourself, even when you already know what is on it. The row numbers are assigned by the system when the list is printed; a list you wrote would number the rows differently (a blanket rule carries NO number), and his next "edit 2" would land on the wrong chat or on none.
 
 Confirmation. `enroll`, `update` and `remove` all change his configuration, so they need his go-ahead. Emit the action with `confirmed: false` and say nothing about it — the system composes the confirmation question, shows it to him, and runs the action itself when he agrees. Never claim something is registered before it has run; a result line tells you it happened.
 
@@ -119,7 +129,10 @@ def normalize_item(value: str | None) -> Optional[str]:
             return item
     return None
 
-_DIRECTION_HELP = 'direction must be one of: inbound, outbound, both (shown as "in & out")'
+_DIRECTION_HELP = ('direction must be one of: inbound, outbound, both (shown as "in & out") — '
+                   'or, for an exception, never, never_inbound, never_outbound')
+_SCOPE_NEVER_HELP = ("A blanket rule cannot be an exception — it takes inbound, outbound or both. "
+                     "To turn it off, clear it with setup.remove.")
 
 
 def presets_summary(snap: dict) -> str:
@@ -192,31 +205,31 @@ class RosterService:
         return res
 
     async def _list_transcription(self) -> ActionResult:
-        """Everything enrolled, numbered continuously across all three sections — blanket
-        rules first, then contacts, then groups. The ordinals are published in `data` so the
-        execute node can remember them; that is what makes "edit 5" resolvable."""
+        """Everything configured: the blanket rules, then the chats numbered continuously —
+        contacts, groups, exceptions. The ordinals are published in `data` so the execute node
+        can remember them; that is what makes "edit 5" resolvable."""
         await self._sync()
         scopes = self.roster.scopes()
         rules = self.roster.snapshot()
-        contacts = [r for r in rules if r.get("kind") != "group"]
-        groups = [r for r in rules if r.get("kind") == "group"]
+        contacts, groups, exceptions = sections(rules)
 
         # Only CHATS are numbered. A blanket rule is named, not numbered — "all contacts" is
         # already the shortest way to say it, and keeping it out of the sequence means the
         # numbers line up with the chats they belong to.
         ordinals: dict[str, str] = {}
-        numbered_c, numbered_g, n = [], [], 0
-        for bucket, out in ((contacts, numbered_c), (groups, numbered_g)):
+        numbered_c, numbered_g, numbered_x, n = [], [], [], 0
+        for bucket, out in ((contacts, numbered_c), (groups, numbered_g),
+                            (exceptions, numbered_x)):
             for rule in bucket:
                 n += 1
                 ordinals[str(n)] = rule["chat_key"]
                 out.append({**rule, "n": n})
 
-        every = list(scopes) + numbered_c + numbered_g
+        every = list(scopes) + numbered_c + numbered_g + numbered_x
         return {
             "ok": True,
             "data": {"scopes": list(scopes), "contacts": numbered_c, "groups": numbered_g,
-                     "ordinals": ordinals, "seen_keys": [r["chat_key"] for r in scopes + rules],
+                     "exceptions": numbered_x, "ordinals": ordinals, "seen_keys": [r["chat_key"] for r in scopes + rules],
                      "total": len(rules), "scope_total": len(scopes)},
             "summary": ("; ".join(
                             (f"{r['n']}. " if r.get("n") else "")
@@ -272,6 +285,8 @@ class RosterService:
             # the resolution below applies.
             if direction is None:
                 return {"ok": False, "error": "invalid_direction", "summary": _DIRECTION_HELP}
+            if is_exception(direction):
+                return {"ok": False, "error": "invalid_direction", "summary": _SCOPE_NEVER_HELP}
             await self._sync()
             existed = self.roster.get(scope)
             rule = make_scope(scope, direction)
@@ -294,6 +309,8 @@ class RosterService:
             label=inputs.get("label") or (existing or {}).get("label"),
             alt_key=(existing or {}).get("alt_key") or inputs.get("alt_key"),
         )
+        if rule["kind"] == "contact" and not rule.get("alt_key"):
+            rule["alt_key"] = await self._twin(jid)
         await self.roster.upsert(rule)
         label = rule.get("label") or key
         # Re-adding an existing chat is an edit, not an error: "add Mãe as in & out" when she is
@@ -302,8 +319,10 @@ class RosterService:
         changed = bool(existing) and existing.get("direction") != direction
         return {"ok": True,
                 "data": {**rule, "existed": bool(existing), "changed": changed,
-                         "seen_keys": [key]},
+                         "seen_keys": [key], **self._blanket(rule)},
                 "summary": (f"{label} updated to {direction}." if existing
+                            else f"{label} is now an exception ({direction})."
+                            if is_exception(direction)
                             else f"{label} enrolled ({direction}).")}
 
     async def _update(self, inputs: dict) -> ActionResult:
@@ -316,11 +335,13 @@ class RosterService:
         if before is None:
             return {"ok": False, "error": "not_found",
                     "summary": "That chat is not on the list."}
+        if before.get("kind") == SCOPE_KIND and is_exception(direction):
+            return {"ok": False, "error": "invalid_direction", "summary": _SCOPE_NEVER_HELP}
         after = await self.roster.set_direction(key, direction)
         label = after.get("label") or key
         return {"ok": True,
                 "data": {**after, "from": before["direction"], "to": direction,
-                         "seen_keys": [key]},
+                         "seen_keys": [key], **self._blanket(after)},
                 "summary": f"{label}: {before['direction']} -> {direction}."}
 
     async def _remove(self, inputs: dict) -> ActionResult:
@@ -337,9 +358,15 @@ class RosterService:
                     "data": {**gone, "remaining": remaining, "scopes": self.roster.scopes(),
                              "removed": True},
                     "summary": f"{key} cleared."}
+        if is_exception(gone.get("direction")):
+            return {"ok": True,
+                    "data": {**gone, "remaining": remaining, "scopes": self.roster.scopes(),
+                             "removed": True, **self._blanket(gone)},
+                    "summary": f"{label} is no longer an exception."}
         return {"ok": True,
-                "data": {**gone, "remaining": remaining, "removed": True},
-                "summary": f"{label} removed. {len(remaining)} chat(s) still enrolled."}
+                "data": {**gone, "remaining": remaining, "scopes": self.roster.scopes(),
+                         "removed": True},
+                "summary": f"{label} removed. {len(remaining)} chat(s) still on the list."}
 
     # --- meeting presets -----------------------------------------------------------------
     async def _set_presets(self, inputs: dict) -> ActionResult:
@@ -409,6 +436,27 @@ class RosterService:
         return self.presets.snapshot()
 
     # --- helpers -------------------------------------------------------------------------
+    def _blanket(self, rule: dict) -> dict:
+        """The blanket rule a chat sits under, for the receipt: an exception is a carve-out from
+        it, so the result line has to be able to say when there is nothing to carve from."""
+        key = scope_for_kind(rule.get("kind") or "contact")
+        scope = self.roster.get(key)
+        return {"scope_key": key, "scope_direction": (scope or {}).get("direction")}
+
+    async def _twin(self, jid: str) -> Optional[str]:
+        """The `@lid` this contact's chat arrives under, looked up once at the write. A voice
+        note that carries only the `@lid` then still finds this rule — which is what keeps an
+        exception an exception. Best-effort: unknown is a valid answer, and the roster learns
+        it from the next message that carries both (Roster.learn_twin)."""
+        finder = getattr(self.evolution, "lid_twin", None)
+        if finder is None:
+            return None
+        try:
+            return await finder(jid) or None
+        except Exception as exc:
+            log.warning("lid twin lookup failed: %s", exc)
+            return None
+
     async def _sync(self) -> None:
         """Make sure the snapshot is current before a read or a write decides anything."""
         try:

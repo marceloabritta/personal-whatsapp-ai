@@ -19,8 +19,12 @@ _STR = {"type": "string"}
 _INT = {"type": "integer"}
 _BOOL = {"type": "boolean"}
 
-# The three directions, exactly as they are stored and shown. "both" renders as "in & out".
-_DIRECTION = {"type": "string", "enum": ["inbound", "outbound", "both"]}
+# The three directions, exactly as they are stored and shown ("both" renders as "in & out"),
+# then the three EXCEPTIONS — a chat left out of the blanket rule for its kind. They are values
+# of this one field rather than a verb or a flag of their own, which costs the schema nothing:
+# setup sits at 21 of the 24 optionals, and an `exclude` verb would have taken it to 25.
+_DIRECTION = {"type": "string", "enum": ["inbound", "outbound", "both",
+                                         "never", "never_inbound", "never_outbound"]}
 
 # A mutating verb carries `confirmed`, which the model sets only after a go-ahead. It is NOT the
 # gate — approval is stamped as `_approved_by` by resolve_pending, on the owner's own message,
@@ -62,13 +66,15 @@ ENROLL = _verb(
      "confirmed": _CONFIRMED},
 )
 
-# update — change a rule's direction. Target by ordinal from the last list, or by chat_key.
+# update — change a rule's direction, exceptions included: "edit 3 to never" turns a listed chat
+# into an exception, and back. Target by ordinal from the last list, or by chat_key.
 UPDATE = _verb(
     [],
     {"ordinal": _INT, "chat_key": _STR, "direction": _DIRECTION, "confirmed": _CONFIRMED},
 )
 
-# remove — drop a rule. It stops being transcribed and disappears from the list.
+# remove — drop a rule. It disappears from the list: an enrolled chat stops being transcribed,
+# an exception goes back to following the blanket rule.
 REMOVE = _verb([], {"ordinal": _INT, "chat_key": _STR, "confirmed": _CONFIRMED})
 
 # --- meeting presets (gated on PRESETS_ENABLED; see skills/setup.py gated_verbs) -------------

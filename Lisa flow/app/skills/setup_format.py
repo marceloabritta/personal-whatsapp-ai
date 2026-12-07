@@ -13,14 +13,16 @@ import unicodedata
 from ..presets import MEETING_MINUTES, NOTIFY_GUESTS, VIDEO_CALL
 from ..presets import fold as fold_name
 from ..roster import (
-    ALL_CONTACTS, ALL_GROUPS, BOTH, DIRECTION_CHOICES, INBOUND, OUTBOUND, SCOPE_KIND,
+    ALL_CONTACTS, ALL_GROUPS, BOTH, DIRECTION_CHOICES, EXCEPTIONS, INBOUND, NEVER, NEVER_INBOUND,
+    NEVER_OUTBOUND, OUTBOUND, SCOPE_KIND, is_exception, overlaps, scope_for_kind, sections,
 )
 
 LANGS = ("en", "pt")
 
 # The direction labels. Fixed words, never translated: they are labels, so the list column reads
 # the same every time. "both" is the one value whose label differs from its stored key.
-LABEL = {INBOUND: "inbound", OUTBOUND: "outbound", BOTH: "in & out"}
+LABEL = {INBOUND: "inbound", OUTBOUND: "outbound", BOTH: "in & out",
+         NEVER: "never", NEVER_INBOUND: "never inbound", NEVER_OUTBOUND: "never outbound"}
 
 
 def label_of(direction: str | None) -> str:
@@ -44,6 +46,63 @@ def row_label(rule: dict, lang: str = "en") -> str:
     if rule.get("kind") == SCOPE_KIND:
         return scope_label(rule["chat_key"], lang)
     return rule.get("label") or rule.get("chat_key") or "?"
+
+
+def _blanket_name(kind: str | None, lang: str) -> str:
+    """The blanket rule a chat of this kind sits under, by name."""
+    return scope_label(scope_for_kind(kind or "contact"), lang)
+
+
+def exception_gloss(direction: str, kind: str | None, lang: str = "en") -> str:
+    """What an exception means, in one sentence — said on every card that creates one, because
+    "never" on its own does not say that it outranks the blanket rule."""
+    pt = (lang or "en").startswith("pt")
+    group = kind == "group"
+    blanket = _blanket_name(kind, "pt" if pt else "en")
+    if pt:
+        what = {NEVER: "nenhum áudio dessa conversa",
+                NEVER_INBOUND: ("os áudios que os outros enviam ali" if group
+                                else "os áudios que a pessoa envia"),
+                NEVER_OUTBOUND: "os áudios que você envia ali"}[direction]
+        return f"Não transcrevo automaticamente {what}, mesmo com *{blanket}* ligado."
+    what = {NEVER: "any audio in this chat",
+            NEVER_INBOUND: ("the audio other people send there" if group
+                            else "the audio the other person sends"),
+            NEVER_OUTBOUND: "the audio you send there"}[direction]
+    return f"I won't auto-transcribe {what}, even with *{blanket}* on."
+
+
+def blanket_note(data: dict, lang: str = "en") -> str:
+    """One sentence for the receipt when a chat's setting changes nothing TODAY, because of the
+    blanket rule for its kind. Empty when the setting bites, and when the result does not say
+    what the blanket rule is.
+
+    Two ways to change nothing. An exception with nothing to be left out of: the blanket rule is
+    off, or covers only the other direction. And the trap the other way round — a chat set to
+    "outbound" under "all contacts: in & out", meant as "only mine with her": the two add up, so
+    her audio is transcribed exactly as before. He approved a card that could not have known
+    that, so the receipt says it and names the setting that does what he meant."""
+    direction = data.get("to") or data.get("direction")
+    if "scope_direction" not in data or data.get("kind") == SCOPE_KIND:
+        return ""
+    blanket = data.get("scope_direction")
+    pt = (lang or "en").startswith("pt")
+    name = scope_label(data.get("scope_key") or scope_for_kind(data.get("kind") or "contact"),
+                       "pt" if pt else "en")
+    if not is_exception(direction):
+        if blanket != BOTH and blanket != direction:
+            return ""  # the chat's own rule adds a side the blanket rule lacks (or there is none)
+        return (f"*{name}* já está em {label_of(blanket)}, então isso não muda nada. Para deixar "
+                f'um lado de fora nessa conversa: "never inbound" ou "never outbound".' if pt else
+                f"*{name}* is already {label_of(blanket)}, so this changes nothing. To leave a "
+                f'side out for this chat: "never inbound" or "never outbound".')
+    if overlaps(EXCEPTIONS[direction], blanket):
+        return ""
+    if not blanket:
+        return (f"*{name}* está desligado, então nada muda até você ligar." if pt else
+                f"*{name}* is off, so nothing changes until you turn it on.")
+    return (f"*{name}* está só em {label_of(blanket)}, então nada muda por enquanto." if pt else
+            f"*{name}* is {label_of(blanket)} only, so nothing changes for now.")
 
 
 def _lang(state: dict) -> str:
@@ -135,6 +194,16 @@ def compose_enroll(action: dict, state: dict) -> str:
     d = label_of(action.get("direction"))
     existing = (state.get("seen_chats") or {}).get(key, {}).get("direction")
     tail = " (group)" if kind == "group" else ""
+    if is_exception(action.get("direction")):
+        gloss = exception_gloss(action["direction"], kind, lang)
+        if lang == "pt":
+            if existing:
+                return (f"Confirmar — *{name}*{tail}: mudar {label_of(existing)} → *{d}*?\n"
+                        f"{gloss}")
+            return f"Confirmar — *{name}*{tail}: exceção, *{d}*.\n{gloss} Salvo?"
+        if existing:
+            return f"Confirm — *{name}*{tail}: change {label_of(existing)} → *{d}*?\n{gloss}"
+        return f"Confirm — *{name}*{tail}: an exception, *{d}*.\n{gloss} Save it?"
     if _lang(state) == "pt":
         if existing:
             return f"Confirmar — *{name}*{tail}: mudar {label_of(existing)} → *{d}*?"
@@ -154,11 +223,14 @@ def compose_update(action: dict, state: dict) -> str:
     tail = " (group)" if kind == "group" else ""
     before = label_of(view.get("direction")) if view.get("direction") else None
     d = label_of(action.get("direction"))
+    # Turning a listed chat into an exception says what that means, on the card he approves.
+    gloss = ("\n" + exception_gloss(action["direction"], kind, _lang(state))
+             if is_exception(action.get("direction")) else "")
     if _lang(state) == "pt":
-        return (f"Confirmar — *{head}*{tail}: mudar {before} → *{d}*?" if before
-                else f"Confirmar — *{head}*{tail}: mudar para *{d}*?")
-    return (f"Confirm — *{head}*{tail}: change {before} → *{d}*?" if before
-            else f"Confirm — *{head}*{tail}: change to *{d}*?")
+        return (f"Confirmar — *{head}*{tail}: mudar {before} → *{d}*?{gloss}" if before
+                else f"Confirmar — *{head}*{tail}: mudar para *{d}*?{gloss}")
+    return (f"Confirm — *{head}*{tail}: change {before} → *{d}*?{gloss}" if before
+            else f"Confirm — *{head}*{tail}: change to *{d}*?{gloss}")
 
 
 def compose_remove(action: dict, state: dict) -> str:
@@ -173,6 +245,12 @@ def compose_remove(action: dict, state: dict) -> str:
     n = _ordinal_of(state, key, action)
     head = f"{n}. {name}" if n else name
     tail = " (group)" if (view.get("kind") == "group") else ""
+    if is_exception(view.get("direction")):
+        # The opposite of removing an enrolled chat: this one STARTS being transcribed again.
+        blanket = _blanket_name(view.get("kind"), _lang(state))
+        if _lang(state) == "pt":
+            return (f"Remover a exceção de *{head}*{tail}? Volta a seguir *{blanket}*.")
+        return f"Remove the exception for *{head}*{tail}? It goes back to following *{blanket}*."
     if _lang(state) == "pt":
         return (f"Remover *{head}*{tail}? Para de ser transcrito e sai da lista.")
     return f"Remove *{head}*{tail}? It stops being transcribed and drops off the list."
@@ -215,15 +293,19 @@ def _fmt_transcription(data: dict, state: dict) -> str:
 
     The blanket rules sit ABOVE the list as two plain lines, each shown only when it is set,
     because they are not chats and numbering them would push the chats off 1. The chats are then
-    numbered in one sequence across Contacts and Groups, so any row can be edited or removed by
-    its number; a blanket rule is edited by name ("all contacts inbound"), which is already the
-    shortest way to say it."""
+    numbered in one sequence across Contacts, Groups and Exceptions, so any row can be edited or
+    removed by its number; a blanket rule is edited by name ("all contacts inbound"), which is
+    already the shortest way to say it.
+
+    Exceptions get a section of their own, last: they are the chats NOT transcribed, and mixed
+    into Contacts they would read as one more enrolled chat with an odd direction."""
     scopes = data.get("scopes") or []
     contacts = data.get("contacts") or []
     groups = data.get("groups") or []
+    exceptions = data.get("exceptions") or []
     pt = _lang(state) == "pt"
     lang = "pt" if pt else "en"
-    if not scopes and not contacts and not groups:
+    if not scopes and not contacts and not groups and not exceptions:
         return ("Transcrição — nada configurado ainda.\n\n"
                 "Para adicionar um contato, me encaminhe o cartão dele. "
                 "Para um grupo, é só dizer o nome.\n"
@@ -241,20 +323,33 @@ def _fmt_transcription(data: dict, state: dict) -> str:
         for rule in scopes:
             lines.append(f"{scope_label(rule['chat_key'], lang)} - {label_of(rule.get('direction'))}")
 
-    width = max((len(row_label(r, lang)) for r in contacts + groups), default=0)
+    def name_of(r: dict) -> str:
+        # The Exceptions section holds both kinds, so a group says that it is one there.
+        mark = (" (grupo)" if pt else " (group)") \
+            if is_exception(r.get("direction")) and r.get("kind") == "group" else ""
+        return row_label(r, lang) + mark
+
+    width = max((len(name_of(r)) for r in contacts + groups + exceptions), default=0)
     for title, bucket in ((("Contatos" if pt else "Contacts"), contacts),
-                          (("Grupos" if pt else "Groups"), groups)):
+                          (("Grupos" if pt else "Groups"), groups),
+                          (("Exceções" if pt else "Exceptions"), exceptions)):
         if not bucket:
             continue  # an empty section is omitted, not printed empty
         lines.append("")
         lines.append(f"*{title}*")
         for r in bucket:
-            name = row_label(r, lang)
-            lines.append(f"{r['n']:>2}. {name.ljust(width)}   {label_of(r.get('direction'))}")
+            lines.append(f"{r['n']:>2}. {name_of(r).ljust(width)}   "
+                         f"{label_of(r.get('direction'))}")
 
     lines.append("")
     lines.append('Diga "edita 1 pra in & out", "remove 2", ou "todos os contatos inbound".' if pt
                  else 'Say "edit 1 to in & out", "remove 2", or "all contacts inbound".')
+    if scopes:
+        # Only worth saying once there is a blanket rule to be left out of.
+        lines.append('Para deixar uma conversa de fora: encaminhe o cartão e diga "exceção", '
+                     'ou "edita 1 pra never".' if pt else
+                     'To leave a chat out: forward its card and say "exception", '
+                     'or "edit 1 to never".')
     return "\n".join(lines)
 
 
@@ -279,6 +374,11 @@ def fmt_help(results: list, state: dict) -> str:
             'por exemplo "todos os contatos outbound".',
             "Vale para toda conversa daquele tipo, somando com o que você já configurou",
             "para uma conversa específica.", "",
+            "*Exceções*",
+            'Com "todos os contatos" ou "todos os grupos" ligado, dá para deixar uma conversa',
+            'de fora: encaminhe o cartão (ou diga o nome do grupo) e diga "exceção".',
+            'Ela fica em *never* — ou "never inbound" / "never outbound" para um lado só.',
+            'Para uma conversa que já está na lista: "edita 3 pra never".', "",
             "*A direção é sempre uma destas:*",
             direction_choices("pt"), "",
             'Para mudar ou remover depois, diga "lista" e use o número da linha.',
@@ -295,6 +395,11 @@ def fmt_help(results: list, state: dict) -> str:
         'e.g. "all contacts outbound".',
         "That covers every chat of that kind, on top of anything you set for an",
         "individual chat.", "",
+        "*Exceptions*",
+        'With "all contacts" or "all groups" on, you can leave a chat out: forward its',
+        'card (or name the group) and say "exception".',
+        'It is set to *never* — or "never inbound" / "never outbound" for one side only.',
+        'For a chat already on the list: "edit 3 to never".', "",
         "*Direction is always one of:*",
         direction_choices("en"), "",
         'To change or remove later, say "list" and use the number on the row.',
@@ -336,7 +441,8 @@ def fmt_enroll(results: list, state: dict) -> str:
     name = row_label(data, _lang(state)) if data.get("chat_key") else "?"
     d = label_of(data.get("direction"))
     pt = _lang(state) == "pt"
-    return f"Pronto. {name} → {d}." if pt else f"Done. {name} → {d}."
+    note = blanket_note(data, _lang(state))
+    return (f"Pronto. {name} → {d}." if pt else f"Done. {name} → {d}.") + (f" {note}" if note else "")
 
 
 def fmt_update(results: list, state: dict) -> str:
@@ -344,7 +450,8 @@ def fmt_update(results: list, state: dict) -> str:
     name = row_label(data, _lang(state)) if data.get("chat_key") else "?"
     d = label_of(data.get("to") or data.get("direction"))
     pt = _lang(state) == "pt"
-    return f"Pronto. {name} → {d}." if pt else f"Done. {name} → {d}."
+    note = blanket_note(data, _lang(state))
+    return (f"Pronto. {name} → {d}." if pt else f"Done. {name} → {d}.") + (f" {note}" if note else "")
 
 
 def fmt_remove(results: list, state: dict) -> str:
@@ -352,18 +459,24 @@ def fmt_remove(results: list, state: dict) -> str:
     data = (results[0].get("data") or {}) if results else {}
     name = row_label(data, _lang(state)) if data.get("chat_key") else "?"
     pt = _lang(state) == "pt"
-    head = (f"Removido. {name} saiu da lista." if pt else
-            f"Removed. {name} is off the list.")
+    if is_exception(data.get("direction")) and data.get("kind") != SCOPE_KIND:
+        head = (f"Removido. {name} não é mais exceção." if pt else
+                f"Removed. {name} is no longer an exception.")
+    else:
+        head = (f"Removido. {name} saiu da lista." if pt else
+                f"Removed. {name} is off the list.")
     remaining = data.get("remaining") or []
     scopes = data.get("scopes") or []
     if not remaining and not scopes:
         return head
-    contacts, groups, n = [], [], 0
-    for rule in remaining:
-        n += 1
-        (groups if rule.get("kind") == "group" else contacts).append({**rule, "n": n})
-    relist = fmt_list([{"data": {"scopes": scopes, "contacts": contacts,
-                                 "groups": groups}}], state)
+    # Numbered exactly as `setup.list` numbers them — same buckets, same order.
+    buckets, n = ([], [], []), 0
+    for bucket, out in zip(sections(remaining), buckets):
+        for rule in bucket:
+            n += 1
+            out.append({**rule, "n": n})
+    relist = fmt_list([{"data": {"scopes": scopes, "contacts": buckets[0],
+                                 "groups": buckets[1], "exceptions": buckets[2]}}], state)
     return f"{head}\n\n{relist}"
 
 

@@ -32,9 +32,14 @@ def gate_node(state: MessageState, *, sessions, roster=None, settings=None,
     # react to her own output. The roster read is a pure dict lookup: no awaits on this path.
     if state.get("is_audio") and roster is not None and settings is not None \
             and settings.auto_transcribe_enabled and settings.transcription_enabled:
+        kind = state.get("chat_kind") or "contact"
+        keys = [state.get("chat_key"), state.get("alt_key")]
+        if kind != "group":
+            roster.learn_twin(keys)  # in memory only — see Roster.learn_twin
         rule = roster.should_transcribe(
-            [state.get("chat_key"), state.get("alt_key")], bool(state["from_me"]),
-            state.get("chat_kind") or "contact",
+            keys, bool(state["from_me"]), kind,
+            # A 1:1 with no phone number on it: it cannot be told apart from an excepted chat.
+            anonymous=kind != "group" and not state.get("phone"),
         )
         if rule:
             # A listening window open on this chat means Lisa is mid-conversation here: post the

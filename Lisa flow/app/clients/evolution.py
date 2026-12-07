@@ -253,6 +253,16 @@ class Evolution:
             return msgs.get("records") or []
         return (data.get("records") if isinstance(data, dict) else None) or []
 
+    async def lid_twin(self, phone_jid: str) -> str | None:
+        """The `@lid` a contact's chat is addressed by, as a roster key — or None when no stored
+        message shows it. Evolution keeps the phone JID as `key.remoteJidAlt` on the LID rows,
+        so one such row is enough."""
+        for row in await self._find_messages({"key": {"remoteJidAlt": phone_jid}}):
+            jid = (row.get("key") or {}).get("remoteJid") or ""
+            if jid.endswith("@lid"):
+                return jid.split("@")[0].split(":")[0].strip().lower() or None
+        return None
+
     async def fetch_history(self, remote_jid: str) -> list[dict]:
         """Conversation history, oldest→newest, normalised to
         {id, from_me, text, push_name, ts, is_audio, media_type, media_mimetype, media_filename}.
