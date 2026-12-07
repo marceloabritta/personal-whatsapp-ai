@@ -46,7 +46,17 @@ first). Each chat is set to **inbound** (what they send), **outbound** (what you
 
 Two blanket rules cover whole categories: **all contacts** and **all groups**, each with its own
 direction. A chat's own rule and the blanket rule for its kind add up, so "all contacts:
-outbound" plus "Mãe: in & out" writes out your audio for everyone and brings Mãe's back too. `setup` also lists what is active — contacts and groups titled separately but
+outbound" plus "Mãe: in & out" writes out your audio for everyone and brings Mãe's back too.
+
+To leave a chat **out** of a blanket rule, make it an **exception**: forward its card (or name
+the group) and say "exception", or "edit 3 to never" for a chat already on the list. An
+exception is **never** (nothing in that chat is transcribed), **never inbound** (their audio is
+left out, yours still follows the blanket rule) or **never outbound** (the other way round), and
+it is the one setting that outranks the blanket rule. Removing it puts the chat back under the
+rule. A plain direction that the blanket rule already covers changes nothing, and Lisa says so
+instead of saving it quietly.
+
+`setup` also lists what is active — contacts, groups and exceptions titled separately but
 numbered in one sequence, so "edit 2 to outbound" or "remove 5" is enough — and every change
 is confirmed before it is written.
 

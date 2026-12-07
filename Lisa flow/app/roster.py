@@ -1,8 +1,10 @@
 """The auto-transcription roster — which chats are transcribed, and in which direction.
 
-One row per enrolled chat. The gate consults it on EVERY audio message, so the read has to be
-free: `should_transcribe` is a pure dictionary lookup against an in-process snapshot and never
-awaits I/O. The snapshot is refreshed on a TTL by a background task (and forced after every
+One row per chat: either enrolled (a direction to transcribe) or an EXCEPTION (a direction never
+to transcribe, whatever the blanket rule for its kind says).
+
+The gate consults it on EVERY audio message, so the read has to be free: `should_transcribe` is
+a pure dictionary lookup against an in-process snapshot and never awaits I/O. The snapshot is refreshed on a TTL by a background task (and forced after every
 write), mirroring how `cache.TranscriptStore` rides alongside the reply path without ever
 blocking it.
 
@@ -30,6 +32,18 @@ OUTBOUND = "outbound"
 BOTH = "both"
 DIRECTIONS = (INBOUND, OUTBOUND, BOTH)
 
+# Exceptions. A chat set to one of these is left OUT of the blanket rule for its kind, for the
+# direction named — the carve-out from "all contacts" / "all groups". They live in the same
+# `direction` column as the three above, and that is deliberate: a build from before exceptions
+# existed compares the column against inbound/outbound/both only, so after a rollback an
+# exception row matches nothing — it can never be read as an enrolment and start posting
+# transcripts into the very chat that was excluded.
+NEVER_INBOUND = "never_inbound"
+NEVER_OUTBOUND = "never_outbound"
+NEVER = "never"
+# exception -> the direction it blocks
+EXCEPTIONS = {NEVER_INBOUND: INBOUND, NEVER_OUTBOUND: OUTBOUND, NEVER: BOTH}
+
 DIRECTION_ALIASES = {
     "in": INBOUND, "inbound": INBOUND, "received": INBOUND,
     "out": OUTBOUND, "outbound": OUTBOUND, "sent": OUTBOUND,
@@ -37,6 +51,11 @@ DIRECTION_ALIASES = {
     # The direction is always offered as a numbered list, so answering "1" has to mean
     # something here too — the number may arrive as the direction itself.
     "1": INBOUND, "2": OUTBOUND, "3": BOTH,
+    "never_inbound": NEVER_INBOUND, "never inbound": NEVER_INBOUND, "never in": NEVER_INBOUND,
+    "never_outbound": NEVER_OUTBOUND, "never outbound": NEVER_OUTBOUND,
+    "never out": NEVER_OUTBOUND,
+    "never": NEVER, "never both": NEVER, "never in & out": NEVER, "never in and out": NEVER,
+    "none": NEVER, "off": NEVER, "nunca": NEVER,
 }
 
 # The numbered choice, in the fixed order it is always presented in.
@@ -70,6 +89,30 @@ def normalize_direction(value: str | None) -> Optional[str]:
     return DIRECTION_ALIASES.get((value or "").strip().lower())
 
 
+def is_exception(direction: str | None) -> bool:
+    return direction in EXCEPTIONS
+
+
+def covers(direction: str | None, want: str) -> bool:
+    """Does a stored direction (or the direction an exception blocks) include `want`?"""
+    return direction in (want, BOTH)
+
+
+def overlaps(a: str | None, b: str | None) -> bool:
+    """Do two directions share at least one side?"""
+    return bool(a and b) and (a == b or BOTH in (a, b))
+
+
+def sections(rules: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
+    """(contacts, groups, exceptions) — the chat rows in the order the setup list prints and
+    NUMBERS them. One place decides it, so the list and the re-list after a removal can never
+    number a row differently."""
+    on = [r for r in rules if not is_exception(r.get("direction"))]
+    return ([r for r in on if r.get("kind") != "group"],
+            [r for r in on if r.get("kind") == "group"],
+            [r for r in rules if is_exception(r.get("direction"))])
+
+
 def make_scope(key: str, direction: str) -> dict:
     """A blanket rule row. It names no chat, so it carries no JID and no label."""
     return {"chat_key": key, "chat_jid": "", "alt_key": None, "label": None,
@@ -90,6 +133,10 @@ class Roster:
         self.ttl = ttl
         self._rules: dict[str, dict] = {}      # chat_key -> rule
         self._index: dict[str, dict] = {}      # chat_key AND alt_key -> rule
+        # Directions blocked by a contact exception whose `@lid` twin is not known yet — see
+        # `should_transcribe` on why an unidentifiable chat is then left alone.
+        self._blind: set[str] = set()
+        self._unsaved: dict[str, str] = {}     # chat_key -> a twin learned but not yet stored
         self._loaded_at = 0.0
         # With no store, memory is the whole roster and is ready immediately. With one, nothing
         # matches until a load has succeeded.
@@ -98,7 +145,7 @@ class Roster:
 
     # --- the hot path (pure, no I/O) ------------------------------------------------------
     def should_transcribe(self, keys: list[str] | tuple, from_me: bool,
-                          kind: str = "contact") -> Optional[dict]:
+                          kind: str = "contact", *, anonymous: bool = False) -> Optional[dict]:
         """The rule covering this chat and direction, or None.
 
         `keys` are the chat's identities — its own key plus the `@lid`/phone twin Evolution
@@ -108,24 +155,44 @@ class Roster:
         A chat's own rule and the blanket rule for its kind COMPOSE — either one covering the
         direction is enough. That is what makes "all contacts: outbound, and Mãe: in & out" mean
         what it reads like: everyone gets my audio written out, and Mãe's comes back too. An
-        override would instead have silently switched the blanket rule off for Mãe."""
+        override would instead have silently switched the blanket rule off for Mãe.
+
+        An EXCEPTION is the one thing that switches it off: a chat set to never / never inbound /
+        never outbound is not transcribed in that direction, and nothing else is consulted. It
+        is checked across every identity of the chat before any rule is allowed to match, so the
+        `@lid` twin of an excepted contact cannot slip through under the blanket rule.
+
+        `anonymous` is a 1:1 that arrived with no phone number — only an opaque `@lid`, which
+        WhatsApp does for a share of messages. Contacts are excepted by phone, so until an
+        exception's `@lid` twin is known (see `learn_twin`) such a chat MIGHT be the excepted
+        one. The blanket rule then stays quiet for it: skipping a transcript nobody asked for is
+        cheap, posting one into a chat he excluded is the failure this feature exists to stop."""
         if not self._ready:
             return None
         want = OUTBOUND if from_me else INBOUND
+        own = None
         for key in keys:
             if not key:
                 continue
             rule = self._index.get(key)
-            if rule and rule.get("kind") != SCOPE_KIND and rule["direction"] in (want, BOTH):
-                return rule
+            if not rule or rule.get("kind") == SCOPE_KIND:
+                continue
+            if covers(EXCEPTIONS.get(rule["direction"]), want):
+                return None
+            if own is None and covers(rule["direction"], want):
+                own = rule
+        if own:
+            return own
+        if anonymous and want in self._blind:
+            return None
         scope = self._rules.get(scope_for_kind(kind))
-        if scope and scope["direction"] in (want, BOTH):
+        if scope and covers(scope["direction"], want):
             return scope
         return None
 
     def snapshot(self) -> list[dict]:
-        """Every CHAT rule, for the setup flow's list. Sorted by label within kind.
-        Blanket rules are excluded — they are not chats; see `scopes()`."""
+        """Every CHAT rule — exceptions included — for the setup flow's list. Sorted by label
+        within kind. Blanket rules are excluded — they are not chats; see `scopes()`."""
         return sorted(
             (r for r in self._rules.values() if r.get("kind") != SCOPE_KIND),
             key=lambda r: (r.get("kind") != "contact", (r.get("label") or r["chat_key"]).lower()),
@@ -142,14 +209,64 @@ class Roster:
     def ready(self) -> bool:
         return self._ready
 
+    def learn_twin(self, keys: list | tuple) -> Optional[dict]:
+        """Remember a contact rule's other identity, from a message that carried both.
+
+        A contact is enrolled or excepted by phone number, while WhatsApp addresses the chat by
+        an opaque `@lid` and only USUALLY sends the phone alongside. When both arrive together
+        and exactly one of them is a contact rule's key, the other is its twin: recorded as
+        `alt_key`, so a later message carrying the `@lid` alone still finds its rule. Pure and
+        in-memory — the gate calls it on every voice note; the background refresh stores it.
+        Like the lookup beside it, it never raises: learning nothing is always a safe answer."""
+        try:
+            return self._learn_twin([k for k in keys if k])
+        except Exception as exc:
+            log.warning("roster twin not learned: %s", exc)
+            return None
+
+    def _learn_twin(self, ids: list) -> Optional[dict]:
+        if len(ids) != 2 or ids[0] == ids[1]:
+            return None
+        rule = other = None
+        for mine, theirs in ((ids[0], ids[1]), (ids[1], ids[0])):
+            hit = self._rules.get(mine)
+            if hit and hit.get("kind") == "contact":
+                if rule is not None:
+                    return None  # both are rules of their own — nothing safe to conclude
+                rule, other = hit, theirs
+        if rule is None or rule.get("alt_key") == other:
+            return None
+        updated = {**rule, "alt_key": other}
+        self._rules[rule["chat_key"]] = updated
+        self._reindex()
+        if self.store is not None:
+            self._unsaved[rule["chat_key"]] = other
+        return updated
+
+    async def flush_twins(self) -> None:
+        """Store the twins learned since the last flush. One that fails stays queued."""
+        for key, alt in list(self._unsaved.items()):
+            if key in self._rules and self.store is not None:
+                await self.store.set_alt(key, alt)
+            self._unsaved.pop(key, None)
+
     # --- refresh --------------------------------------------------------------------------
     def _reindex(self) -> None:
+        # A copy: the gate (a worker thread) may reindex after learning a twin while a setup write
+        # on the event loop adds a row.
+        rules = list(self._rules.values())
         index: dict[str, dict] = {}
-        for rule in self._rules.values():
+        for rule in rules:
             index[rule["chat_key"]] = rule
             if rule.get("alt_key"):
                 index[rule["alt_key"]] = rule
         self._index = index
+        blind: set[str] = set()
+        for rule in rules:
+            blocked = EXCEPTIONS.get(rule["direction"])
+            if blocked and rule.get("kind") == "contact" and not rule.get("alt_key"):
+                blind |= {INBOUND, OUTBOUND} if blocked == BOTH else {blocked}
+        self._blind = blind
 
     async def refresh(self, *, force: bool = False) -> None:
         """Reload from the store when the snapshot is stale. No store → nothing to do."""
@@ -161,6 +278,9 @@ class Roster:
         if rows is None:  # the store failed; keep serving the snapshot we already trust
             return
         self._rules = {r["chat_key"]: r for r in rows}
+        for key, alt in list(self._unsaved.items()):  # learned since, not stored yet — keep them
+            if key in self._rules:
+                self._rules[key] = {**self._rules[key], "alt_key": alt}
         self._reindex()
         self._loaded_at = time.monotonic()
         self._ready = True
@@ -173,6 +293,12 @@ class Roster:
 
         async def _loop() -> None:
             while True:
+                try:
+                    await self.flush_twins()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # a twin that will not store must not stop the refresh
+                    log.warning("roster twin flush failed: %s", exc)
                 try:
                     await self.refresh(force=True)
                 except asyncio.CancelledError:
@@ -313,6 +439,14 @@ class RosterStore:
         async with self._pool.connection() as conn:
             await conn.execute(
                 f"DELETE FROM {self.schema}.transcribe_rules WHERE chat_key = %s", (chat_key,)
+            )
+
+    async def set_alt(self, chat_key: str, alt_key: str) -> None:
+        """Record a rule's other identity, touching nothing else on the row."""
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                f"UPDATE {self.schema}.transcribe_rules SET alt_key = %s, updated_at = now() "
+                f"WHERE chat_key = %s", (alt_key, chat_key),
             )
 
     def _ddl(self) -> str:

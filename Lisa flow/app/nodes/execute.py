@@ -50,7 +50,7 @@ def _collect_chat_views(result: dict) -> dict:
     for c in data.get("candidates") or []:
         if isinstance(c, dict) and c.get("chat_key"):
             out[c["chat_key"]] = c
-    for bucket in ("contacts", "groups"):
+    for bucket in ("contacts", "groups", "exceptions"):
         for r in data.get(bucket) or []:
             if isinstance(r, dict) and r.get("chat_key"):
                 out[r["chat_key"]] = r

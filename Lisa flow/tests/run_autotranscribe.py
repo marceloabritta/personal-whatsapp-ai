@@ -37,9 +37,12 @@ from app.skills import (  # noqa: E402
     SKILLS, confirm_policies, count_optionals, count_unions, handlers,
     output_schema_for, render_policies, resolve_gates, routable,
 )
-from app.skills.setup import setup_matcher, setup_resolve_gate  # noqa: E402
+from app.skills.setup import (  # noqa: E402
+    setup_matcher, setup_no_effect_check, setup_resolve_gate,
+)
 from app.skills.setup_format import (  # noqa: E402
-    compose_enroll, direction_choices, fmt_help, fmt_list, fmt_menu,
+    compose_enroll, compose_remove, compose_update, direction_choices, fmt_enroll, fmt_help,
+    fmt_list, fmt_menu, fmt_remove, fmt_update,
 )
 from app.threads import make_thread_id  # noqa: E402
 from app.trace import build_trace  # noqa: E402
@@ -757,8 +760,9 @@ async def p11_scopes():
     from app.tools.setup import GUIDANCE
     check("the model is told the two compose rather than override",
           "ADD UP" in GUIDANCE)
-    check("and told to be honest that excluding one chat is not possible yet",
-          "EXCLUDED" in GUIDANCE)
+    check("and told that leaving one chat out is an exception, set as a direction",
+          "**Exceptions.**" in GUIDANCE and '"never_inbound"' in GUIDANCE
+          and "not possible yet" not in GUIDANCE)
 
 
 # ============ P12 — the transcript layout ================================================
@@ -1048,11 +1052,429 @@ async def p16_help():
           and "Do not write that explanation yourself" in GUIDANCE)
 
 
+# ============ P17 — exceptions to a blanket rule ==========================================
+#
+# "All contacts" on, and a few chats that must NOT be transcribed — in either direction, or in
+# one. An exception is a value of `direction` (never / never_inbound / never_outbound) on the
+# chat's own row, and it is the one thing that outranks the blanket rule.
+
+ANA = "5500000000001"
+ANA_JID = f"{ANA}@s.whatsapp.net"
+ANA_LID = "900000000000001"
+BIA = "5500000000002"
+BIA_JID = f"{BIA}@s.whatsapp.net"
+
+
+async def p17_exceptions():
+    print("P17 — exceptions to a blanket rule")
+    r = Roster()
+    await r.upsert(make_scope(ALL_CONTACTS, "both"))
+    await r.upsert(make_rule(chat_key=ANA, chat_jid=ANA_JID, direction="never", label="Ana",
+                             alt_key=ANA_LID))
+    check("never: her audio is not transcribed", r.should_transcribe([ANA], False) is None)
+    check("never: mine to her is not either", r.should_transcribe([ANA], True) is None)
+    check("the @lid twin of an excepted chat is excepted too",
+          r.should_transcribe([ANA_LID], False) is None
+          and r.should_transcribe([None, ANA_LID], True) is None)
+    check("everyone else still follows the blanket rule",
+          (r.should_transcribe([BIA], False) or {}).get("chat_key") == ALL_CONTACTS
+          and bool(r.should_transcribe([BIA], True)))
+
+    await r.set_direction(ANA, "never_inbound")
+    check("never inbound: her audio stays out", r.should_transcribe([ANA], False) is None)
+    check("never inbound: mine still follows the blanket rule",
+          (r.should_transcribe([ANA], True) or {}).get("chat_key") == ALL_CONTACTS)
+    await r.set_direction(ANA, "never_outbound")
+    check("never outbound: mine stays out", r.should_transcribe([ANA], True) is None)
+    check("never outbound: hers still follows the blanket rule",
+          bool(r.should_transcribe([ANA], False)))
+
+    # An exception on one identity beats an enrolment on the other.
+    await r.upsert(make_rule(chat_key="twin-a", chat_jid="twin-a@s.whatsapp.net",
+                             direction="both"))
+    await r.upsert(make_rule(chat_key="twin-b", chat_jid="twin-b@s.whatsapp.net",
+                             direction="never"))
+    check("an exception wins whichever identity it is found under",
+          r.should_transcribe(["twin-a", "twin-b"], False) is None
+          and r.should_transcribe(["twin-b", "twin-a"], False) is None)
+
+    await r.upsert(make_scope(ALL_GROUPS, "inbound"))
+    await r.upsert(make_rule(chat_key="g-quiet", chat_jid="g-quiet@g.us", direction="never",
+                             kind="group", label="Quiet"))
+    check("a group can be an exception to all groups",
+          r.should_transcribe(["g-quiet"], False, "group") is None
+          and bool(r.should_transcribe(["g-other"], False, "group")))
+
+    await r.remove(ANA)
+    check("removing the exception puts the chat back under the blanket rule",
+          bool(r.should_transcribe([ANA], False)) and bool(r.should_transcribe([ANA], True)))
+
+    alone = Roster()
+    await alone.upsert(make_rule(chat_key=ANA, chat_jid=ANA_JID, direction="never"))
+    check("an exception with no blanket rule transcribes nothing",
+          alone.should_transcribe([ANA], False) is None
+          and alone.should_transcribe([ANA], True) is None)
+    check("the exception words normalise",
+          normalize_direction("never") == "never" and normalize_direction("nunca") == "never"
+          and normalize_direction("never inbound") == "never_inbound"
+          and normalize_direction("never_outbound") == "never_outbound")
+    # What makes a rollback safe: a build that only knows the three directions compares the
+    # stored value against inbound/outbound/both, and an exception is none of them.
+    check("an exception is stored as a value no older build reads as an enrolment",
+          all(d not in ("inbound", "outbound", "both")
+              for d in ("never", "never_inbound", "never_outbound")))
+
+    # --- a voice note that arrives with no phone number on it --------------------------------
+    #
+    # Production, 30 days to 2026-12-07: every 1:1 voice note is addressed by an opaque @lid, and
+    # 25 of 385 carried no phone number beside it. A contact is excepted by phone, so those are
+    # the ones an exception would have missed.
+    OTHER_LID = "900000000000002"
+    blind = Roster()
+    await blind.upsert(make_scope(ALL_CONTACTS, "both"))
+    await blind.upsert(make_rule(chat_key=ANA, chat_jid=ANA_JID, direction="never_inbound"))
+    check("a chat with no phone on it might be the excepted one, so it is left alone",
+          blind.should_transcribe([OTHER_LID], False, anonymous=True) is None)
+    check("only in the direction the exception blocks",
+          bool(blind.should_transcribe([OTHER_LID], True, anonymous=True)))
+    check("a chat that IS identified is not held back by it",
+          bool(blind.should_transcribe([BIA], False)))
+    check("a pair that names no rule teaches nothing",
+          blind.learn_twin([OTHER_LID, BIA]) is None and blind.learn_twin([ANA]) is None)
+    learned = blind.learn_twin([ANA_LID, ANA])
+    check("a message carrying both identities teaches the exception its twin",
+          (learned or {}).get("alt_key") == ANA_LID and blind.get(ANA)["alt_key"] == ANA_LID)
+    check("from then on her @lid alone is enough to leave her out",
+          blind.should_transcribe([ANA_LID], False, anonymous=True) is None)
+    check("and other chats with no phone on them are transcribed again",
+          (blind.should_transcribe([OTHER_LID], False, anonymous=True) or {}).get("chat_key")
+          == ALL_CONTACTS)
+    check("learning it twice changes nothing", blind.learn_twin([ANA, ANA_LID]) is None)
+    await blind.upsert(make_rule(chat_key=BIA, chat_jid=BIA_JID, direction="inbound"))
+    check("two rules seen together are never merged into one",
+          blind.learn_twin([ANA, BIA]) is None and blind.get(BIA)["alt_key"] is None)
+
+    class FakeStore:
+        """The durable tier, as far as the roster uses it."""
+        def __init__(self, rows):
+            self.rows = {r["chat_key"]: dict(r) for r in rows}
+            self.alts: list[tuple] = []
+            self.fail = False
+
+        async def list_rules(self):
+            return [dict(r) for r in self.rows.values()]
+
+        async def set_alt(self, key, alt):
+            if self.fail:
+                raise RuntimeError("db down")
+            self.alts.append((key, alt))
+            self.rows[key]["alt_key"] = alt
+
+    store = FakeStore([make_scope(ALL_CONTACTS, "both"),
+                       make_rule(chat_key=ANA, chat_jid=ANA_JID, direction="never")])
+    stored = Roster(store=store)
+    await stored.refresh(force=True)
+    stored.learn_twin([ANA_LID, ANA])
+    store.fail = True
+    try:
+        await stored.flush_twins()
+    except RuntimeError:
+        pass
+    await stored.refresh(force=True)
+    check("a twin that could not be stored yet survives a reload of the roster",
+          stored.should_transcribe([ANA_LID], False, anonymous=True) is None)
+    store.fail = False
+    await stored.flush_twins()
+    check("and is written to the row at the next flush, once",
+          store.alts == [(ANA, ANA_LID)] and store.rows[ANA]["direction"] == "never",
+          detail=str(store.alts))
+    await stored.flush_twins()
+    check("a stored twin is not written again", len(store.alts) == 1)
+
+    # --- the handler -----------------------------------------------------------------------
+    from app.tools.setup import RosterService
+
+    class LidEvolution(FakeEvolution):
+        async def lid_twin(self, phone_jid):
+            return ANA_LID if phone_jid == ANA_JID else None
+
+    r3 = Roster()
+    svc3 = RosterService(Settings(MARY_TRIGGER_TAG="@lisa"), roster=r3, evolution=LidEvolution())
+    await svc3.run("enroll", {"chat_key": ANA, "direction": "never", "label": "Ana"})
+    check("saving a contact looks its @lid up, so the exception holds from the first message",
+          (r3.get(ANA) or {}).get("alt_key") == ANA_LID, detail=str(r3.get(ANA)))
+    await svc3.run("enroll", {"chat_key": BIA, "direction": "never", "label": "Bia"})
+    check("a contact with no @lid on record is saved all the same",
+          (r3.get(BIA) or {}).get("direction") == "never" and r3.get(BIA)["alt_key"] is None)
+
+    r2 = Roster()
+    svc = RosterService(Settings(MARY_TRIGGER_TAG="@lisa"), roster=r2)
+    res = await svc.run("enroll", {"chat_key": "all_contacts", "direction": "never"})
+    check("a blanket rule cannot be an exception",
+          not res["ok"] and res["error"] == "invalid_direction" and r2.get(ALL_CONTACTS) is None,
+          detail=res.get("summary", "")[:60])
+
+    res = await svc.run("enroll", {"chat_key": ANA, "direction": "never", "label": "Ana"})
+    check("an exception is saved through the normal enroll verb",
+          res["ok"] and (r2.get(ANA) or {}).get("direction") == "never")
+    out = fmt_enroll([res], {})
+    check("with no blanket rule the receipt says it changes nothing yet",
+          "Ana → never" in out and "All contacts* is off" in out, detail=out)
+
+    await svc.run("enroll", {"chat_key": "all_contacts", "direction": "outbound"})
+    res = await svc.run("update", {"chat_key": ANA, "direction": "never_inbound"})
+    out = fmt_update([res], {})
+    check("an exception the blanket rule does not reach says so too",
+          "never inbound" in out and "outbound only" in out, detail=out)
+    res = await svc.run("update", {"chat_key": ANA, "direction": "never_outbound"})
+    out = fmt_update([res], {})
+    check("an exception that bites is a plain receipt",
+          out == "Done. Ana → never outbound.", detail=out)
+    # The trap the other way round: "only mine with her", saved as a plain direction.
+    res = await svc.run("update", {"chat_key": ANA, "direction": "outbound"})
+    out = fmt_update([res], {})
+    check("a direction the blanket rule already covers is called out as changing nothing",
+          "Ana → outbound." in out and "already outbound, so this changes nothing" in out
+          and '"never inbound"' in out, detail=out)
+    res = await svc.run("update", {"chat_key": ANA, "direction": "both"})
+    check("a direction that ADDS to the blanket rule is a plain receipt",
+          fmt_update([res], {}) == "Done. Ana → in & out.", detail=fmt_update([res], {}))
+    await svc.run("update", {"chat_key": ANA, "direction": "never_outbound"})
+    res = await svc.run("update", {"chat_key": "all_contacts", "direction": "never"})
+    check("a blanket rule cannot be edited into an exception either",
+          not res["ok"] and (r2.get(ALL_CONTACTS) or {}).get("direction") == "outbound")
+
+    # --- the list ---------------------------------------------------------------------------
+    await svc.run("enroll", {"chat_key": BIA, "direction": "both", "label": "Bia"})
+    await svc.run("enroll", {"chat_key": "g-quiet", "chat_jid": "g-quiet@g.us",
+                             "direction": "never", "label": "Quiet"})
+    listed = await svc.run("list", {})
+    check("exceptions are numbered last, after contacts and groups",
+          listed["data"]["ordinals"] == {"1": BIA, "2": ANA, "3": "g-quiet"},
+          detail=str(listed["data"]["ordinals"]))
+    out = fmt_list([listed], {})
+    check("they sit under their own title",
+          out.index("*Contacts*") < out.index("*Exceptions*")
+          and " 2. Ana" in out.split("*Exceptions*")[1], detail=out)
+    check("an excepted chat is not listed among the transcribed contacts",
+          "Ana" not in out.split("*Exceptions*")[0])
+    check("a group there says it is a group", "Quiet (group)" in out)
+    check("the list says how to leave a chat out", '"edit 1 to never"' in out)
+    out_pt = fmt_list([listed], {"lang": "pt"})
+    check("in Portuguese too", "*Exceções*" in out_pt and "Quiet (grupo)" in out_pt)
+
+    state = {"is_self_chat": True, "listed_chats": listed["data"]["ordinals"],
+             "seen_chat_keys": listed["data"]["seen_keys"],
+             "seen_chats": {x["chat_key"]: x for b in ("contacts", "groups", "exceptions")
+                            for x in listed["data"][b]}}
+    card = compose_remove({"ordinal": 2}, state)
+    check("removing an exception is asked as what it is — she is transcribed AGAIN",
+          "exception" in card and "back to following *All contacts*" in card
+          and "stops being transcribed" not in card, detail=card)
+    card = compose_remove({"ordinal": 3}, state)
+    check("a group's exception names all groups", "*All groups*" in card, detail=card)
+    card = compose_update({"ordinal": 1, "direction": "never"}, state)
+    check("turning a listed chat into an exception says what never means",
+          "change in & out → *never*" in card and "even with *All contacts* on" in card,
+          detail=card)
+    card = compose_update({"ordinal": 2, "direction": "both"}, state)
+    check("and turning one back is an ordinary change",
+          "change never outbound → *in & out*?" in card and "won't" not in card, detail=card)
+
+    gone = await svc.run("remove", {"chat_key": ANA})
+    out = fmt_remove([gone], {})
+    check("the receipt says the exception is gone, not that the chat left the list",
+          out.startswith("Removed. Ana is no longer an exception."), detail=out[:60])
+    again = await svc.run("list", {})
+    check("the re-list after a removal numbers the rows exactly as the list does",
+          fmt_list([again], {}) in out)
+
+    # --- the schema the model is held to ----------------------------------------------------
+    sc = output_schema_for("setup")
+    enums = [b["properties"]["direction"]["enum"]
+             for b in sc["properties"]["actions"]["items"]["anyOf"]
+             if "direction" in b["properties"]]
+    check("enroll and update both accept the three exceptions",
+          len(enums) == 2 and all({"never", "never_inbound", "never_outbound"} <= set(e)
+                                  for e in enums), detail=str(enums))
+    check("and they cost the schema nothing",
+          count_unions(sc) <= 16 and count_optionals(sc) == 21,
+          detail=f"{count_unions(sc)} unions / {count_optionals(sc)} optionals")
+    help_en = fmt_help([], {})
+    check("the how-to covers exceptions", "*Exceptions*" in help_en and "never" in help_en)
+
+    # --- "only mine with her", sent as a plain direction --------------------------------------
+    #
+    # Live, 2026-12-07: for "não transcreve os dela, só os meus" the model sent `outbound` in
+    # one run out of five. Under all contacts in & out that changes nothing, so it is held back
+    # before its card and the model is told which value means it.
+    class _H:  # the handler, as far as the check reads it
+        def __init__(self, roster):
+            self.roster = roster
+
+    async def look(roster, action, state=None):
+        st = {"seen_chat_keys": [ANA, BIA, "g-quiet"], "seen_chats": {}, **(state or {})}
+        return await setup_no_effect_check(
+            {"task": "setup.enroll", **action}, st,
+            {"handler": _H(roster), "settings": Settings(MARY_TRIGGER_TAG="@lisa")})
+
+    rb = Roster()
+    await rb.upsert(make_scope(ALL_CONTACTS, "both"))
+    found = await look(rb, {"chat_key": ANA, "direction": "outbound", "label": "Ana"})
+    check("a direction the blanket rule already covers is held back before its card",
+          bool(found and found["hold"]), detail=str(found)[:80])
+    check("the model is told which value leaves a side out",
+          "never_inbound" in found["note"] and "never_outbound" in found["note"]
+          and "All contacts is already in & out" in found["note"], detail=found["note"][:120])
+    check("and he is told in his own words if the model cannot be asked again",
+          "changes nothing" in found["say"] and '"never inbound"' in found["say"])
+    found = await look(rb, {"chat_key": ANA, "direction": "never_inbound"})
+    check("an exception is never held back", found is None)
+    found = await look(rb, {"chat_key": "all_contacts", "direction": "inbound"})
+    check("nor is a change to the blanket rule itself", found is None)
+    await rb.upsert(make_rule(chat_key=ANA, chat_jid=ANA_JID, direction="never", label="Ana"))
+    found = await look(rb, {"chat_key": ANA, "direction": "both"})
+    check("lifting an exception by editing it is a real change, so it goes to its card",
+          found is None)
+    await rb.upsert(make_scope(ALL_CONTACTS, "outbound"))
+    found = await look(rb, {"chat_key": BIA, "direction": "both"})
+    check("a direction that adds a side to the blanket rule goes to its card", found is None)
+    found = await look(rb, {"chat_key": BIA, "direction": "outbound"})
+    check("the same side as the blanket rule is held back too", bool(found and found["hold"]))
+    found = await look(Roster(), {"chat_key": BIA, "direction": "outbound"})
+    check("with no blanket rule there is nothing to hold back", found is None)
+    await rb.upsert(make_scope(ALL_GROUPS, "both"))
+    found = await look(rb, {"chat_key": "g-quiet", "direction": "inbound"},
+                       {"seen_chats": {"g-quiet": {"kind": "group", "label": "Quiet"}}})
+    check("a group is measured against all groups",
+          bool(found and found["hold"]) and "All groups" in found["note"])
+    told = {"messages": [
+        {"role": "user", "content": "[setup.enroll not proposed] " + found["note"]},
+        {"role": "assistant", "content": "It changes nothing while All groups is on. Add anyway?"},
+        {"role": "user", "content": "yes add it"}],
+        "seen_chats": {"g-quiet": {"kind": "group", "label": "Quiet"}}}
+    again = await look(rb, {"chat_key": "g-quiet", "direction": "inbound"}, told)
+    check("told once, and he still wants it listed: the card goes out",
+          again is not None and again["hold"] is False and again["trace"].get("anyway") is True)
+
+    # Through the graph: the held-back write goes back to the model, whose second answer is
+    # the exception, and THAT is the card he sees.
+    reasoner = StubReasoner([
+        {"actions": [{"task": "setup.list"}]},
+        {"actions": [{"task": "setup.enroll", "chat_key": ANA, "direction": "outbound",
+                      "label": "Ana", "confirmed": False}]},
+        {"actions": [{"task": "setup.enroll", "chat_key": ANA, "direction": "never_inbound",
+                      "label": "Ana", "confirmed": False}]},
+    ])
+    deps, graph, ev, tr, roster = build(reasoner=reasoner)
+    await roster.upsert(make_scope(ALL_CONTACTS, "both"))
+    ev.history[OWNER_JID] = [
+        {"id": "y1", "from_me": True, "text": "", "push_name": "Marcelo", "ts": 1730000001,
+         "is_audio": False, "media_type": "text", "media_mimetype": None, "media_filename": None,
+         "contact_cards": [{"name": "Ana", "number": ANA}]}]
+    await invoke(graph, text_upsert("@lisa setup", mid="y0"))
+    st = await invoke(graph, card_upsert(mid="y1", name="Ana", number=ANA))
+    card = st.get("reply") or ""
+    check("the no-op is never shown to him — the card is the exception that does what he meant",
+          "*never inbound*" in card and "outbound*" not in card.replace("never", ""),
+          detail=card)
+    check("the model was asked again, with the reason",
+          len(reasoner.calls) == 3
+          and any("changes nothing" in str(m.get("content") if isinstance(m, dict)
+                                           else getattr(m, "content", ""))
+                  for m in reasoner.calls[-1]["messages"]))
+    check("and the held proposal is the exception",
+          (st.get("pending_action") or {}).get("direction") == "never_inbound")
+
+    # --- through the real graph: all contacts on, one chat left out --------------------------
+    reasoner = StubReasoner([
+        {"actions": [{"task": "setup.list"}]},
+        {"actions": [{"task": "setup.enroll", "chat_key": ANA, "direction": "never",
+                      "label": "Ana", "confirmed": False}]},
+        {"actions": [{"task": "setup.list"}]},
+        {"actions": [{"task": "setup.update", "ordinal": 1, "direction": "never_inbound",
+                      "confirmed": False}]},
+        {"actions": [{"task": "setup.remove", "ordinal": 1, "confirmed": False}]},
+    ])
+    deps, graph, ev, tr, roster = build(reasoner=reasoner)
+    await roster.upsert(make_scope(ALL_CONTACTS, "both"))
+    ev.history[OWNER_JID] = [
+        {"id": "x1", "from_me": True, "text": "", "push_name": "Marcelo", "ts": 1730000001,
+         "is_audio": False, "media_type": "text", "media_mimetype": None, "media_filename": None,
+         "contact_cards": [{"name": "Ana", "number": ANA}]}]
+
+    await invoke(graph, audio_upsert(mid="e0", jid=ANA_JID, from_me=False), jid=ANA_JID)
+    check("before the exception, all contacts transcribes her", len(ev.sent) == 1)
+    ev.sent.clear()
+
+    await invoke(graph, text_upsert("@lisa setup", mid="x0"))
+    st = await invoke(graph, card_upsert(mid="x1", name="Ana", number=ANA))
+    card = st.get("reply") or ""
+    check("the card he approves calls it an exception and names the blanket rule",
+          "*Ana*" in card and "exception" in card and "*never*" in card
+          and "even with *All contacts* on" in card, detail=card)
+    check("nothing is written before his yes", roster.get(ANA) is None)
+    st = await invoke(graph, text_upsert("yes", mid="x2"))
+    check("his yes saves the exception", (roster.get(ANA) or {}).get("direction") == "never",
+          detail=str(roster.get(ANA)))
+    check("the receipt is plain — the blanket rule is on, so it bites",
+          (st.get("reply") or "").endswith("\n\nDone. Ana → never."),
+          detail=st.get("reply") or "")
+
+    ev.sent.clear()
+    await invoke(graph, audio_upsert(mid="e1", jid=ANA_JID, from_me=False), jid=ANA_JID)
+    await invoke(graph, audio_upsert(mid="e2", jid=ANA_JID, from_me=True), jid=ANA_JID)
+    # Her @lid with NO phone beside it, before the roster has ever seen the two together.
+    await invoke(graph, audio_upsert(mid="e2b", jid=f"{ANA_LID}@lid", from_me=False),
+                 jid=f"{ANA_LID}@lid")
+    await invoke(graph, audio_upsert(mid="e3", jid=f"{ANA_LID}@lid", from_me=False,
+                                     alt=ANA_JID), jid=f"{ANA_LID}@lid")
+    await invoke(graph, audio_upsert(mid="e3b", jid=f"{ANA_LID}@lid", from_me=False),
+                 jid=f"{ANA_LID}@lid")
+    check("her chat is silent both ways, under either identity, with or without her number",
+          not ev.sent, detail=str(ev.sent)[:120])
+    check("and none of it reached the provider",
+          not {"e1", "e2", "e2b", "e3", "e3b"} & set(tr.calls))
+    check("the gate learned her @lid from the message that carried both",
+          (roster.get(ANA) or {}).get("alt_key") == ANA_LID)
+    await invoke(graph, audio_upsert(mid="e4", jid=BIA_JID, from_me=False), jid=BIA_JID)
+    check("another contact is still transcribed", len(ev.sent) == 1)
+    await invoke(graph, audio_upsert(mid="e4b", jid="900000000000002@lid", from_me=False),
+                 jid="900000000000002@lid")
+    check("so is a chat with no number on it, now that hers is known", len(ev.sent) == 2)
+
+    # edit 1 to never inbound: my audio to her comes back, hers stays out
+    st = await invoke(graph, text_upsert("@lisa setup list", mid="x3"))
+    check("the list shows her under Exceptions, numbered",
+          "*Exceptions*" in (st.get("reply") or "") and " 1. Ana" in (st.get("reply") or ""),
+          detail=st.get("reply") or "")
+    st = await invoke(graph, text_upsert("edit 1 to never inbound", mid="x4"))
+    check("the edit is confirmed first",
+          "never → *never inbound*" in (st.get("reply") or ""), detail=st.get("reply") or "")
+    await invoke(graph, text_upsert("yes", mid="x5"))
+    ev.sent.clear()
+    await invoke(graph, audio_upsert(mid="e5", jid=ANA_JID, from_me=False), jid=ANA_JID)
+    check("never inbound: hers is still silent", not ev.sent)
+    await invoke(graph, audio_upsert(mid="e6", jid=ANA_JID, from_me=True), jid=ANA_JID)
+    check("never inbound: mine is transcribed again", len(ev.sent) == 1)
+
+    # remove 1: back under all contacts
+    st = await invoke(graph, text_upsert("remove 1", mid="x6"))
+    check("removing it is asked as going back to all contacts",
+          "back to following *All contacts*" in (st.get("reply") or ""),
+          detail=st.get("reply") or "")
+    st = await invoke(graph, text_upsert("yes", mid="x7"))
+    check("the row is gone", roster.get(ANA) is None)
+    ev.sent.clear()
+    await invoke(graph, audio_upsert(mid="e7", jid=ANA_JID, from_me=False), jid=ANA_JID)
+    check("and she is transcribed again", len(ev.sent) == 1)
+
+
 async def main() -> None:
     for fn in (p1_roster, p2_auto, p3_delivery, p4_window, p5_setup_structure,
                p6_cards_and_groups, p7_gates, p8_crud, p9_list_render,
                p10_live_regressions, p11_scopes, p12_layout, p13_group_enrolment,
-               p14_setup_starts_clean, p15_enroll_target, p16_help):
+               p14_setup_starts_clean, p15_enroll_target, p16_help, p17_exceptions):
         await fn()
         print()
     total = _checks["pass"] + _checks["fail"]
