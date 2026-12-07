@@ -29,10 +29,13 @@ from typing import Optional
 
 from .taxonomy import DEFAULT_TASK_CLASS
 
-# The listening window (config.loop_ttl_seconds). act_node only refreshes it AFTER the work
-# finishes, so a turn that runs longer leaves the session expired at the moment it answers: the
-# reply lands, but the follow-up it invites falls outside the window and is dropped. Past this
-# it is `window_expired` at major, whatever the task class.
+# The listening window (config.loop_ttl_seconds). Kept as the line the baseline counts replies
+# against, and no longer a gap of its own. Until v9 a turn past it was filed `window_expired` at
+# major, on the belief that the session had expired as she answered and the follow-up was dropped.
+# It is not: act_node reopens the window as the reply goes out (for longer when she asked
+# something), and main.py holds a per-thread lock, so a message sent during a long turn reaches
+# the gate after the window is open again. Six such findings were filed on history searches of
+# about 70s, each with its follow-up answered. A long reply is slow, and its budget band says so.
 WINDOW_SECONDS = 60.0
 
 # Past this, a turn that delivered nothing is major rather than minor — someone waited, and got
@@ -148,11 +151,7 @@ def score_timing(turn: Turn, task_class: str = DEFAULT_TASK_CLASS) -> TimingScor
         # sixteen major findings came to be the same abandoned loop, counted three times.
         return TimingScore(band, round(secs, 3), gaps)
 
-    if secs > WINDOW_SECONDS:
-        # Outranning the window is its own failure and supersedes the budget band — the session
-        # was already expired by the time this turn spoke.
-        gaps.append(("window_expired", "major"))
-    elif band == "breach":
+    if band == "breach":
         gaps.append((code, "major"))
     elif band == "slow":
         gaps.append((code, "minor"))

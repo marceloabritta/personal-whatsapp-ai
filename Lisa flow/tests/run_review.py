@@ -239,9 +239,17 @@ def test_pure() -> None:
 
     past = score_timing(Turn(silent=False, reply_ts=1000 + WINDOW_SECONDS + 1, last_human_ts=1000),
                         "web_research")
-    check("past the window is window_expired/major", ("window_expired", "major") in past.gaps)
-    check("window_expired supersedes the band",
-          not any(c == "slow_reply" for c, _ in past.gaps))
+    # She reopens the window as she answers (act_node), and a message sent while she works waits
+    # behind the per-thread lock, so a reply past 60s drops nothing. It is slow, by its own band.
+    check("past the window files no window_expired",
+          not any(c == "window_expired" for c, _ in past.gaps))
+    check("past the window is slow by its band, not more",
+          past.band == "slow" and past.gaps == [("slow_reply", "minor")])
+    # The case: a history search answered in 64.1s, and his follow-up was answered too.
+    long_search = score_timing(Turn(silent=False, reply_ts=1064.1, last_human_ts=1000), "web_lookup")
+    check("a 64-second reply is slow_reply/major", long_search.gaps == [("slow_reply", "major")])
+    check("a 64-second reply is not a dropped follow-up",
+          not any(c in ("window_expired", "dropped_after_timeout") for c, _ in long_search.gaps))
 
     err = score_timing(Turn(silent=True, reply_ts=1040, last_human_ts=1000, error=True), "ack")
     # -- overtaken: measured, but not charged --
@@ -253,7 +261,7 @@ def test_pure() -> None:
           [c for c, _ in slow_ot.gaps if c in ("window_expired", "slow_silence", "slow_reply")] == [])
     same_not_ot = score_timing(Turn(silent=True, reply_ts=1_100.0, last_human_ts=1_000.0), "ack")
     check("...but the same turn not overtaken does", 
-          ("window_expired", "major") in same_not_ot.gaps)
+          same_not_ot.gaps == [("slow_silence", "major")])
     err_ot = score_timing(Turn(silent=True, reply_ts=1_100.0, last_human_ts=1_000.0,
                                error=True, delivery="failed", overtaken=True), "ack")
     codes_ot = [c for c, _ in err_ot.gaps]
@@ -548,7 +556,7 @@ def test_sent_files() -> None:
     check("and not when it is off",
           "[sent a file: PDF]" not in Judge(Settings(**base, HISTORY_ENABLED=False))._system)
     check("the rubric changed, so its version did",
-          Settings.model_fields["review_judge_version"].default == "v9")
+          Settings.model_fields["review_judge_version"].default == "v10")
 
 
 def test_judge_key() -> None:
