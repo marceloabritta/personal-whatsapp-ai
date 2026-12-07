@@ -59,6 +59,8 @@ JUDGE_CODES: dict[str, str] = {
 TIMING_CODES: dict[str, str] = {
     "slow_reply": "The reply took longer than its task class allows.",
     "slow_silence": "Took too long to decide to say nothing, holding the chat lock.",
+    # No longer filed (judge v10): outrunning the window drops nothing, the turn is slow_reply by
+    # its band. Kept so rows from earlier versions still render.
     "window_expired": "The turn outran the 60s listening window.",
     "no_answer_error": "A model or tool error ended the turn with nothing sent.",
     "delivery_failed": "A reply was composed but the send never landed.",
