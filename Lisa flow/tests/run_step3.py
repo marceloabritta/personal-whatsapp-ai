@@ -1679,6 +1679,56 @@ async def asked_days_checks() -> None:
           r["data"].get("cut") is True and "Nada marcado" not in fmt_list([r], st))
 
 
+async def agenda_detail_checks() -> None:
+    """On 2026-12-06, after the week's agenda, he asked for the events' places and their cities.
+    The agenda is built in code from hour and title; she never saw the events, answered from the
+    agenda, said none had a place and guessed one city for the week. Three had one."""
+    print("\na detail the agenda does not show: place, guests")
+    from app.skills import system_prompt_for
+
+    sp = " ".join(system_prompt_for("calendar", Settings()).split())
+    check("[detail] the instructions say the agenda shows only hour and title",
+          "The agenda shows only each event's hour and title" in sp)
+    check("[detail] a question about place or guests is a find over the same window, no query",
+          "emit `calendar.find` with the same time_min/time_max and no query" in sp)
+    check("[detail] an event with no place on its line has none, and she says so",
+          "has none on the calendar: say so" in sp)
+    check("[detail] she never works out a place from a title or the agenda",
+          "Never work out a place or a city from a title or from the agenda" in sp)
+
+    week = [
+        _ev("W1", "Reuniao de projeto", "2026-12-07T17:00:00-03:00", "2026-12-07T18:00:00-03:00",
+            location="Setor Exemplo Quadra 0, Brasilia - DF"),
+        _ev("W2", "Almoco", "2026-12-08T12:30:00-03:00", "2026-12-08T13:30:00-03:00"),
+        _ev("W3", "Visita", "2026-12-10T10:00:00-03:00", "2026-12-10T11:00:00-03:00",
+            attendees=["ana@example.com"], location="Rua Exemplo 100, Sao Paulo - SP"),
+    ]
+    window = {"time_min": "2026-12-06T00:00:00-03:00", "time_max": "2026-12-13T00:00:00-03:00"}
+    r = await _cal_handler(week).run("list", dict(window))
+    check("[detail] the agenda itself is unchanged: no place on it",
+          "Brasilia" not in r["summary"] and "Rua Exemplo" not in r["summary"], r["summary"])
+    r = await _cal_handler(week).run("find", dict(window))
+    lines = r["summary"].splitlines()
+    check("[detail] a time-only find gives the whole window, in order",
+          [v["event_id"] for v in r["data"]["items"]] == ["W1", "W2", "W3"])
+    check("[detail] with the place of each event that has one",
+          any("Reuniao de projeto" in ln and "@ Setor Exemplo Quadra 0, Brasilia - DF" in ln
+              for ln in lines)
+          and any("Visita" in ln and "@ Rua Exemplo 100, Sao Paulo - SP" in ln
+                  and "ana@example.com" in ln for ln in lines), r["summary"])
+    check("[detail] and none on the line of the event that has none",
+          any("Almoco" in ln and "@" not in ln for ln in lines), r["summary"])
+    check("[detail] a window that fits is not called cut", "first 25" not in r["summary"])
+
+    many = [_ev(f"N{i}", f"Evento {i}", f"2026-12-07T{i // 4:02d}:{15 * (i % 4):02d}:00-03:00",
+                f"2026-12-07T{i // 4:02d}:{15 * (i % 4) + 10:02d}:00-03:00") for i in range(40)]
+    r = await _cal_handler(many).run("find", dict(window))
+    check("[detail] a window with more events than a find reads says it was cut",
+          len(r["data"]["items"]) == 25 and "first 25" in r["summary"], r["summary"][-200:])
+    r = await _cal_handler(many).run("find", {"query": "Evento", **window})
+    check("[detail] a search by words is as it was", "first 25" not in r["summary"])
+
+
 def _finish() -> None:
     print(f"\n{_checks['pass']} passed, {_checks['fail']} failed")
     sys.exit(1 if _checks["fail"] else 0)
@@ -1697,4 +1747,5 @@ if __name__ == "__main__":
     asyncio.run(quoted_reply_checks())
     asyncio.run(hours_checks())
     asyncio.run(asked_days_checks())
+    asyncio.run(agenda_detail_checks())
     _finish()
