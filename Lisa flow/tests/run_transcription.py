@@ -30,6 +30,8 @@ from app.threads import make_thread_id  # noqa: E402
 from app.trace import build_trace  # noqa: E402
 from app.transcription import build_transcriber  # noqa: E402
 from app.transcription.assemblyai import AssemblyAITranscriber  # noqa: E402
+from app.clients.evolution import send_target  # noqa: E402
+from app.nodes.act import act_node  # noqa: E402
 
 OWNER_JID = "5511976001033@s.whatsapp.net"
 _checks = {"pass": 0, "fail": 0}
@@ -258,6 +260,44 @@ async def main() -> None:
         check("unknown provider raises", False)
     except ValueError:
         check("unknown provider raises", True)
+
+    # ---- 9. the address of a reply: a chat WhatsApp gives only a hidden id (@lid) ----
+    # The digits before an @lid are not a phone number: sent bare, Evolution reads them as one
+    # that is not on WhatsApp and the reply is lost. Made-up ids throughout.
+    print("9. reply address — phone, group, hidden id")
+    lid = "98765000012345@lid"
+    check("phone chat → bare number",
+          send_target("5511900000001@s.whatsapp.net") == "5511900000001")
+    check("group → full JID", send_target("120363000012345678@g.us") == "120363000012345678@g.us")
+    check("hidden id, no phone beside it → full JID", send_target(lid) == lid)
+    check("hidden id with a phone beside it → the phone",
+          send_target(lid, "5511900000002") == "5511900000002")
+    check("a phone beside a phone chat or a group changes nothing",
+          send_target("5511900000001@s.whatsapp.net", "5511900000002") == "5511900000001"
+          and send_target("120363000012345678@g.us", "5511900000002")
+          == "120363000012345678@g.us")
+
+    async def act_in(jid, phone):
+        deps, evo, _tr, _reasoner, _graph = make_env(history=[])
+        number = jid.split("@")[0]
+        state = {"trace_id": deps.trace.start(number), "remote_jid": jid, "number": number,
+                 "phone": phone, "reply_body": "oi", "llm_state": "keep_listening"}
+        out = await act_node(state, evolution=evo, sessions=deps.sessions, echoes=deps.echoes,
+                             settings=deps.settings, trace=deps.trace)
+        return out, evo
+
+    out, evo = await act_in(lid, None)
+    check("her reply in a hidden-id chat goes to the full JID",
+          out["sent"] and [n for n, _ in evo.sent] == [lid])
+    out, evo = await act_in(lid, "5511900000002")
+    check("her reply in a hidden-id chat with a phone goes to the phone",
+          [n for n, _ in evo.sent] == ["5511900000002"])
+    out, evo = await act_in("5511900000001@s.whatsapp.net", "5511900000001")
+    check("her reply in a phone chat still goes to the bare number",
+          [n for n, _ in evo.sent] == ["5511900000001"])
+    out, evo = await act_in("120363000012345678@g.us", None)
+    check("her reply in a group still goes to the group JID's id as before",
+          [n for n, _ in evo.sent] == ["120363000012345678"])
 
     print(f"\n{_checks['pass']} passed, {_checks['fail']} failed")
     sys.exit(1 if _checks["fail"] else 0)
