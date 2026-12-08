@@ -3,19 +3,19 @@
 | Field        | Value                                                                      |
 |--------------|----------------------------------------------------------------------------|
 | When         | 2026-07-12 12:19:23 (America/Sao_Paulo) — owner-reported                   |
-| Chat         | 1:1 with Savinho Carissimo (`553171746333@s.whatsapp.net`)                 |
+| Chat         | 1:1 with a contact, "Rafael" here (`5511900000700@s.whatsapp.net`)                 |
 | Trigger      | `reported` (owner) → filed by the `feedback` skill                          |
 | Source       | OWNER-REPORTED, root cause confirmed against Evolution's Postgres           |
 | Skill        | Surfaced in `calendar_action`; the defect is in the **orchestrator**        |
 | Severity     | **High** — affects every 1:1 conversation, every skill, silently            |
 | Status       | **FIXED — verified against production. NOT yet deployed.**                  |
-| Report       | `_reports/2026-07-12T12-19-23-reported-calendar-action.md`                  |
+| Report       | the raw report is not kept in the repository (it quoted a private chat)     |
 
 ## Summary
 
-The owner asked the secretary to schedule a meeting with Savio (`@secretaria marque uma
-reuniao com o savio amanha`). The secretary asked for the date and time. He supplied context,
-Savio supplied his e-mail, and on `@secretaria agendar` the secretary **asked for the date and
+The owner asked the secretary to schedule a meeting with Rafael (`@secretaria marque uma
+reuniao com o rafael amanha`). The secretary asked for the date and time. He supplied context,
+Rafael supplied his e-mail, and on `@secretaria agendar` the secretary **asked for the date and
 time again** — the date (`amanha`) was already in the chat. Told *"leia as msg, está tudo ai"*
 ("read the messages, it's all there"), it still could not.
 
@@ -34,7 +34,7 @@ wrong lookup key in the orchestrator, and it has been silently degrading every s
 
 ## What the user asked
 
-> `@secretaria marque uma reuniao com o savio amanha`
+> `@secretaria marque uma reuniao com o rafael amanha`
 
 and, later, after the secretary stalled:
 
@@ -45,29 +45,29 @@ His note, filed via the `feedback` skill: **`anote erro.`**
 
 ## Evidence — Evolution's Postgres
 
-The chat with Savio, as the secretary sees it today (`where: {key: {remoteJid:
-"553171746333@s.whatsapp.net"}}`) — **6 messages, all of them `fromMe`**, i.e. nothing but the
+The chat with Rafael, as the secretary sees it today (`where: {key: {remoteJid:
+"5511900000700@s.whatsapp.net"}}`) — **6 messages, all of them `fromMe`**, i.e. nothing but the
 secretary's own sends:
 
 ```
 14:00:25  ME  "Recebi o áudio, transcrevendo... ~1 min."
-14:00:29  ME  "Transcrição do áudio: Fala aí, Savinho…"
+14:00:29  ME  "Transcrição do áudio: Fala aí, Rafa…"
 14:12:35  ME  "_Antes de agendar, ainda preciso do seguinte: a data e o horário…_"
-14:13:02  ME  "_Savio, estou sem o seu e-mail…_"
+14:13:02  ME  "_Rafael, estou sem o seu e-mail…_"
 15:14:57  ME  "_Antes de agendar, ainda preciso do seguinte: a data e o horário…_"   ← the repeat
 15:19:26  ME  "Anotado — registrei como um erro para investigar…"
 ```
 
-The **same conversation**, stored under `250104602693736@lid` — the real thing, both sides,
+The **same conversation**, stored under `100000000000007@lid` — the real thing, both sides,
 34 messages, including every message the secretary claimed not to find:
 
 ```
-15:19:56  THEM  domingos.carissimo@gmail.com
+15:19:56  THEM  rafael@example.com
 15:20:12  ME    ja tinha as infos aqui
 15:20:34  THEM  Seu IA tem que responder então
 ```
 
-This is systemic, not a Savio quirk. Across all **13,894** stored messages:
+This is systemic, not a Rafael quirk. Across all **13,894** stored messages:
 
 | JID domain       | `addressingMode` | `fromMe` | count |
 |------------------|------------------|----------|-------|
@@ -88,10 +88,10 @@ delivers, so the lookup matches. **Only 1:1 chats are broken.**
 Evolution stores it on the message key itself:
 
 ```json
-{ "id": "3AD04271D533765DEE1B",
+{ "id": "3A00000000000000AAAA",
   "fromMe": false,
-  "remoteJid": "250104602693736@lid",
-  "remoteJidAlt": "553171746333@s.whatsapp.net",
+  "remoteJid": "100000000000007@lid",
+  "remoteJidAlt": "5511900000700@s.whatsapp.net",
   "addressingMode": "lid" }
 ```
 
@@ -102,7 +102,7 @@ needed — and `findMessages` accepts it as a filter (verified live: it returns 
 ## Call chain (what actually executed)
 
 1. **`server.js:225`** — `const { fromMe, remoteJid, id } = data.key;` — the webhook delivers
-   the **phone JID** (`553171746333@s.whatsapp.net`). This is correct for sending, and it is
+   the **phone JID** (`5511900000700@s.whatsapp.net`). This is correct for sending, and it is
    what everything downstream is keyed on.
 2. **`server.js:230`** — `remember(remoteJid, …)` — the message goes into the in-memory buffer
    under the phone JID. **This buffer is the only place the conversation actually lives.**
@@ -119,11 +119,11 @@ The container restarted at `14:41:25`. The `amanha` order predates it. By `15:14
 transcript handed to `calendar_action` was 8 lines and did not contain the order:
 
 ```
-ME: Transcrição do áudio: Fala aí, Savinho...
-ME: _Antes de agendar, ainda preciso do seguinte: a data e o horário e o e-mail de Savio._
-ME: _Savio, estou sem o seu e-mail._
+ME: Transcrição do áudio: Fala aí, Rafa...
+ME: _Antes de agendar, ainda preciso do seguinte: a data e o horário e o e-mail de Rafael._
+ME: _Rafael, estou sem o seu e-mail._
 OTHER: Top
-OTHER: domingos.carissimo@gmail.com
+OTHER: rafael@example.com
 ME: passou muito tempo, ai ela desiste.
 ME: @secretaria agendar          ← the `order`
 ```
@@ -208,7 +208,7 @@ harmless and ordering is preserved.
 messages where the current one returns **6**, and the recovered window contains, verbatim:
 
 ```
-ME: @secretaria marque uma reuniao com o savio amanha
+ME: @secretaria marque uma reuniao com o rafael amanha
 ```
 
 ### 2. Fix the false comment
@@ -237,10 +237,10 @@ inside the container — production code was not touched):
 
 | | before | after |
 |---|---|---|
-| history rows fetched for the Savio chat | 6 | **38** |
+| history rows fetched for the Rafael chat | 6 | **38** |
 | transcript after `combine` (fresh, empty buffer) | 6 | **30** |
 | **inbound (`OTHER:`) messages** | **0** | **12** |
-| the lost order `@secretaria marque uma reuniao com o savio amanha` | absent | **recovered** |
+| the lost order `@secretaria marque uma reuniao com o rafael amanha` | absent | **recovered** |
 
 Group chats re-checked: unchanged, **zero duplicate rows** from the merge.
 
@@ -273,8 +273,8 @@ server-side to text message types.
   que horas?"*. Real, worth fixing, and **strictly separate from this bug.** File it on its own
   once the history fix is live and the behaviour can be re-observed on a correct transcript.
 - **Raising the 30-message window — now measured, and it IS the binding constraint.**
-  Post-deploy, the Savio chat has **35** text messages available and the failing order
-  (`@secretaria marque uma reuniao com o savio amanha`) sits **32 back from the newest** — i.e.
+  Post-deploy, the Rafael chat has **35** text messages available and the failing order
+  (`@secretaria marque uma reuniao com o rafael amanha`) sits **32 back from the newest** — i.e.
   just outside the 30-message window. At `limit: 60` it is present; at `30` it is not. The fix
   is working exactly as intended (0 → 12 inbound messages), and this specific old message has
   simply scrolled out because the conversation continued.
@@ -298,8 +298,8 @@ fix 3, and for verification step 4 below.
 ## Verification
 
 1. **The regression, from the log.** After deploying, restart the container (to guarantee an
-   empty buffer), then in the Savio chat send `@secretaria agendar`. `TRANSCRIPT>>>` in
-   `docker logs secretary` must now contain `@secretaria marque uma reuniao com o savio amanha`.
+   empty buffer), then in the Rafael chat send `@secretaria agendar`. `TRANSCRIPT>>>` in
+   `docker logs secretary` must now contain `@secretaria marque uma reuniao com o rafael amanha`.
    This is the acceptance test — it is the exact condition that failed.
 2. **The secretary must now resolve the date.** `CALENDAR RAW` should carry a non-null date for
    `amanha` (it may still, correctly, ask for the *time* — see Deferred).
