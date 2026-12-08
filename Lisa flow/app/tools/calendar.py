@@ -384,6 +384,7 @@ CREATE — you only need a title and a start; do not interrogate {owner_name} fo
 - Emit: {{"task": "calendar.create", "title": ..., "start": ..., "weekday": ..., "timezone": ...}} with "message": null.
 
 LIST — read-only, no confirmation. Resolve the window from his question (default: what is coming up). Emit `calendar.list` with time_min/time_max; the system formats and sends the agenda.
+- The agenda shows only each event's hour and title, and the system builds it from the calendar without you seeing the events: where each one is, who is in it and everything else on it stay off the agenda and out of this chat. He asks about something the agenda does not show ("onde são?", "em que cidades?", "quem vai?") -> do not answer from the agenda: emit `calendar.find` with the same time_min/time_max and no query. Its result comes to you with each event's place (after "@") and guests on its line, and you answer him from those lines. An event whose line has no place has none on the calendar: say so. Never work out a place or a city from a title or from the agenda. When the result says it shows only the first events of the window, tell him which days your answer covers.
 - He asks about certain hours across several days ("o que tenho entre 17 e 18h todos os dias dessa semana?") -> send the days as time_min/time_max and the hours as "hours": "17:00-18:00", on the clock of time_min's offset. The system then shows only what falls inside those hours on each day, or says they are free. Leave "hours" out of every other read.
 
 FIND — the resolver. Search by title words ("query"), the person ("attendee"), and/or a time window. Emit `calendar.find`.
@@ -928,8 +929,14 @@ class GoogleCalendarService:
         if not ranked:
             return {"ok": True, "summary": "No matching events found.", "data": {"items": []}}
         head = "Best matches (use the id to act):\n" if len(ranked) > 1 else "Found:\n"
-        return {"ok": True, "summary": head + self._lines(ranked),
-                "data": {"items": ranked}}
+        summary = head + self._lines(ranked)
+        # A time-only find is how she reads a window's events for what the agenda leaves out
+        # (place, guests). Google stops at maxResults, so a full page may not be the whole window,
+        # and she must not answer for days she was not given.
+        if not signal and len(items) >= params["maxResults"]:
+            summary += (f"\n(Only the first {params['maxResults']} events of this window are "
+                        "shown; there may be more after the last one.)")
+        return {"ok": True, "summary": summary, "data": {"items": ranked}}
 
     @staticmethod
     def _score(view: dict, needle: str | None) -> float:

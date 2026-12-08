@@ -96,6 +96,52 @@ def msg(mid: str, when: datetime, text: str, *, mine: bool) -> dict:
             "push_name": None if mine else "Rodolfo", "ts": int(when.timestamp())}
 
 
+async def agenda_detail(now: datetime, tag: str) -> tuple[bool, str]:
+    """After the week's agenda he asks where the events are. The agenda shows only hour and
+    title, so the answer has to come from reading the events again: a find over the window with
+    no words to search for. On 2026-12-06 she answered from the agenda and guessed one city."""
+    s = settings()
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    one, two = day + timedelta(days=1, hours=17), day + timedelta(days=3, hours=10)
+    items = [
+        {"event_id": "AG1", "title": "Reuniao de projeto", "start": one.isoformat(),
+         "end": (one + timedelta(hours=1)).isoformat(), "all_day": False, "attendees": [],
+         "location": "Rua Exemplo 100, Curitiba - PR"},
+        {"event_id": "AG2", "title": "Almoco", "start": two.isoformat(),
+         "end": (two + timedelta(hours=1)).isoformat(), "all_day": False, "attendees": [],
+         "location": None},
+    ]
+    cal = StubCalendar()
+    cal.responses["list"] = {"ok": True, "summary": "list ok", "data": {"items": items}}
+    cal.responses["find"] = {"ok": True, "data": {"items": items}, "summary": (
+        "Best matches (use the id to act):\n"
+        f"1. Reuniao de projeto — {one:%a %d %b %H:%M} @ Rua Exemplo 100, Curitiba - PR [id=AG1]\n"
+        f"2. Almoco — {two:%a %d %b %H:%M} [id=AG2]")}
+    evo = FakeEvolution([])
+    deps = Deps(settings=s, evolution=evo, sessions=InMemorySessions(ttl=60),
+                echoes=InMemoryEchoes(ttl=3600), trace=build_trace(), reasoner=build_reasoner(s),
+                redis=None, tools={"calendar": cal},
+                confirm_policies=confirm_policies(), render_policies=render_policies(),
+                resolve_gates=resolve_gates())
+    graph = build_graph(deps, MemorySaver())
+    config = {"configurable": {"thread_id": make_thread_id("secretaria", CONTACT_JID)}}
+    ts = int((now - timedelta(minutes=1)).timestamp())
+    for mid, text, at in (("AGA", f"{tag} minha agenda dos próximos 7 dias", ts),
+                          ("AGB", f"{tag} pegue a localizacao dos eventos e me diga cidades",
+                           ts + 20)):
+        evo.history.append({"id": mid, "from_me": True, "text": text, "push_name": None,
+                            "ts": at})
+        await graph.ainvoke({"raw": {"data": {
+            "key": {"remoteJid": CONTACT_JID, "fromMe": True, "id": mid},
+            "message": {"conversation": text},
+            "messageTimestamp": at, "pushName": "Marcelo"}}}, config=config)
+    said = evo.sent[-1][1] if evo.sent else ""
+    finds = [i for v, i in cal.calls if v == "find"]
+    read_again = any(i.get("time_min") and not (i.get("query") or i.get("attendee")
+                                                or i.get("title_contains")) for i in finds)
+    return read_again and "curitiba" in said.lower(), said
+
+
 async def main() -> int:
     tz, tag = Settings().calendar_timezone, settings().primary_tag
     now, _ = now_in(tz)
@@ -162,7 +208,15 @@ async def main() -> int:
         if said:
             print("       sent: " + said.replace("\n", " / ")[:240])
         print()
-    print(f"{len(scenarios) - failed}/{len(scenarios)} scenarios passed")
+    ok, said = await agenda_detail(now, tag)
+    failed += not ok
+    print(f"[{'PASS' if ok else 'FAIL'}] after the agenda, the events' places are read from the "
+          "calendar")
+    print("       expected a find over the window with no words, and the city in the answer")
+    if said:
+        print("       sent: " + said.replace("\n", " / ")[:240])
+    print()
+    print(f"{len(scenarios) + 1 - failed}/{len(scenarios) + 1} scenarios passed")
     return 1 if failed else 0
 
 
