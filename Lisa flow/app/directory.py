@@ -61,7 +61,7 @@ _MIN_TOKEN = 3
 _STOP = {
     "de", "da", "do", "dos", "das", "e", "jr", "dr", "dra", "sr", "sra", "the", "and",
     "neto", "filho", "junior",
-    # Web addresses saved as names ("Alain - Crypto.com", "Erika Hoteis. com"). Indexed, "com"
+    # Web addresses saved as names ("Jonas - Exemplo.com", "Marta Hoteis. com"). Indexed, "com"
     # made every "reunião COM o Felipe" surface them as a which-one question.
     "com", "www", "net", "org",
 }
@@ -520,7 +520,7 @@ class Directory:
 
         `partner` is the resource name of the person a one-to-one chat is with. Their line is
         marked, so "the person he is talking to" is a card and an address rather than a guess from
-        a push name: his wife is "Bbzao" in his contacts and "Laura" on WhatsApp.
+        a push name: a card can be saved as "Bibi" while WhatsApp shows the same person as "Helena".
 
         The same record is served in a group as in a 1:1. It used to be filtered down to the
         addresses the room had already typed, on the theory that a private address must not be

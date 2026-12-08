@@ -70,7 +70,7 @@ class StoredEvolution:
         self.sent: list = []
         self.history: list = []
 
-    def store(self, mid, text, *, from_me, name="Daniel Frageri", ts=None, at=None) -> None:
+    def store(self, mid, text, *, from_me, name="Daniel Moreira", ts=None, at=None) -> None:
         row = {"id": mid, "from_me": from_me, "text": text, "push_name": name,
                "ts": ts if ts is not None else T0 + len(self.history)}
         self.history.insert(len(self.history) if at is None else at, row)
@@ -106,7 +106,7 @@ class Chat:
     def arrive(self, mid: str, text: str, *, me: bool = False, stored: bool = True,
                at: int | None = None, ts: int | None = None, message: dict | None = None,
                quoted: tuple | None = None) -> None:
-        name = "Marcelo" if me else "Daniel Frageri"
+        name = "Marcelo" if me else "Daniel Moreira"
         if stored:
             self.evo.store(mid, text, from_me=me, name=name, at=at, ts=ts)
         data = {"key": {"remoteJid": DANIEL_JID, "fromMe": me, "id": mid},
@@ -334,7 +334,7 @@ async def a_reply_brings_its_pointer() -> None:
     seen = c.turn()
     check("its own turn shows it again, with what it points at",
           "Marcelo: usa esse valor" in seen and '[Marcelo is replying to this message from '
-          'Daniel Frageri' in seen and '"o contrato novo é de 2 milhões"]' in seen,
+          'Daniel Moreira' in seen and '"o contrato novo é de 2 milhões"]' in seen,
           detail=repr(seen))
     check("...without moving the cursor back", st.get("last_whatsapp_message_id") == "q2",
           str(st.get("last_whatsapp_message_id")))

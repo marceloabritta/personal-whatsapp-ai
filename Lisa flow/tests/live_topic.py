@@ -42,8 +42,8 @@ from live_partner import Chat as _Chat, guests, held, settings  # noqa: E402
 
 DANIEL_NUMBER = "5512990000001"
 DANIEL_JID = f"{DANIEL_NUMBER}@s.whatsapp.net"
-DANIEL = "Daniel Frageri"
-DANIEL_EMAIL = "daniel.frageri@example.com"
+DANIEL = "Daniel Moreira"
+DANIEL_EMAIL = "daniel.moreira@example.com"
 REPEAT = int(os.environ.get("LIVE_REPEAT", "3"))
 ONLY = {n for n in os.environ.get("LIVE_ONLY", "").split(",") if n}
 # The message of 2026-11-10, with the rates spelled out in the chat so there is nothing to ask.

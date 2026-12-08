@@ -119,7 +119,7 @@ def _view(state: dict, key: str) -> dict:
 
 def fold(text: str) -> str:
     """Casefold + strip accents, for comparing a label the model echoed back against the one it
-    was given ("Família Marciana" vs "familia marciana")."""
+    was given ("Família Silva" vs "familia silva")."""
     text = unicodedata.normalize("NFKD", text or "")
     return "".join(c for c in text if not unicodedata.combining(c)).casefold().strip()
 
@@ -132,7 +132,7 @@ def resolve_target(action: dict, state: dict) -> tuple[str, str | None]:
       2. `chat_key`  — a key already surfaced this loop (a parsed card, a resolved group);
       3. a LABEL where a key was expected — resolved against the chats surfaced this loop.
 
-    (3) exists because asking a model to copy "5511941261921-1363718480" across turns is the one
+    (3) exists because asking a model to copy "5511900000600-1363000001" across turns is the one
     place this design still did that, and it sent the group's NAME instead. The name is
     resolvable, so it is resolved — but only when it matches exactly one surfaced chat. Two
     chats with the same name come back as ambiguous rather than a coin toss.
@@ -367,7 +367,7 @@ def fmt_help(results: list, state: dict) -> str:
             "*Um contato*",
             "Me encaminhe o cartão de contato dele. Eu leio o número do cartão.", "",
             "*Um grupo*",
-            'Me diga o nome — por exemplo "grupo Família Marciana".',
+            'Me diga o nome — por exemplo "grupo Família Silva".',
             "Se houver mais de um parecido, eu listo numerado e você escolhe o número.", "",
             "*Todos de uma vez*",
             'Diga "todos os contatos" ou "todos os grupos" com a direção —',
@@ -388,7 +388,7 @@ def fmt_help(results: list, state: dict) -> str:
         "*A contact*",
         "Forward me their contact card. I read the number straight off the card.", "",
         "*A group*",
-        'Just tell me the name — e.g. "group Família Marciana".',
+        'Just tell me the name — e.g. "group Família Silva".',
         "If more than one matches, I list them numbered and you pick the number.", "",
         "*Everyone at once*",
         'Say "all contacts" or "all groups" with a direction —',

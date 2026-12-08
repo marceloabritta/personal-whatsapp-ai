@@ -67,8 +67,8 @@ def chat_kind(jid: str | None) -> str:
 def _vcard_numbers(vcard: str) -> list[dict]:
     """Every phone number on a vCard, as [{number, wa, label}], in the order listed.
 
-        TEL;type=Home:+55 11 4563-9572                        -> wa=False (a landline)
-        TEL;type=Mobile;waid=5511994224000:+55 11 99422-4000  -> wa=True
+        TEL;type=Home:+55 11 3000-0300                        -> wa=False (a landline)
+        TEL;type=Mobile;waid=5511900000300:+55 11 90000-0300  -> wa=True
 
     `waid` is the account's WhatsApp id and the only authoritative one. A number without it is
     just a printed phone number — it may not be on WhatsApp at all — so it is kept as a

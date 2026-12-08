@@ -33,7 +33,7 @@ from app.transcription.assemblyai import AssemblyAITranscriber  # noqa: E402
 from app.clients.evolution import send_target  # noqa: E402
 from app.nodes.act import act_node  # noqa: E402
 
-OWNER_JID = "5511976001033@s.whatsapp.net"
+OWNER_JID = "5511900000100@s.whatsapp.net"
 _checks = {"pass": 0, "fail": 0}
 
 

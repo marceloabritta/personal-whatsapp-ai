@@ -47,10 +47,10 @@ from run_step3 import OWNER_JID, StubCalendar, StubReasoner, _invoke  # noqa: E4
 _checks = {"pass": 0, "fail": 0}
 
 START = "2027-03-05T15:00:00-03:00"  # far enough ahead that no run of this file sees it start
-CREATE = {"task": "calendar.create", "title": "Marcelo & Lucas Santos", "start": START,
-          "location": "Arlene Menna Barreto 253", "attendees": ["lucas@example.com"]}
+CREATE = {"task": "calendar.create", "title": "Marcelo & Lucas Pires", "start": START,
+          "location": "Rua Exemplo 253", "attendees": ["lucas@example.com"]}
 CREATED = {"ok": True, "summary": "created", "data": {
-    "title": "Marcelo & Lucas Santos", "start": START, "html_link": "http://cal/1",
+    "title": "Marcelo & Lucas Pires", "start": START, "html_link": "http://cal/1",
     "attendees": ["lucas@example.com"], "notified": True}}
 
 
@@ -117,7 +117,7 @@ class Chat:
     def lucas(self, text: str, mid: str | None = None) -> str:
         """Lucas says something in the chat without a turn running yet (it is queued)."""
         mid = mid or f"m{next(self._n)}"
-        self.evo.store(mid, text, from_me=False, name="Lucas Santos")
+        self.evo.store(mid, text, from_me=False, name="Lucas Pires")
         return mid
 
     def mine(self, text: str) -> str:
@@ -135,7 +135,7 @@ class Chat:
     async def card(self, action: dict | None = None, ask: str = "@mary agendar") -> dict:
         """Lisa proposes the write and the card goes out — the start of every scenario."""
         self.evo.store("x0", "sim, pode vir aqui às 15hrs?", from_me=True)
-        self.evo.store("x1", "lucas@example.com", from_me=False, name="Lucas Santos")
+        self.evo.store("x1", "lucas@example.com", from_me=False, name="Lucas Pires")
         self.stub.script = [{"actions": [dict(action or CREATE)]}]
         return await self.say(ask)
 
@@ -145,7 +145,7 @@ async def close_override_checks() -> None:
 
     # The production turn, verbatim in shape: a booking AND state "close" in one reply.
     c = Chat()
-    c.evo.store("x1", "lucas@example.com", from_me=False, name="Lucas Santos")
+    c.evo.store("x1", "lucas@example.com", from_me=False, name="Lucas Pires")
     c.stub.script = [{"state": "close", "actions": [dict(CREATE)]}]
     st = await c.say("@mary agendar")
     check("the card went out and the write is held", c.evo.cards() == 1 and bool(st.get("pending_action")))
@@ -208,7 +208,7 @@ async def carry_checks() -> None:
     await c.say("sim")
     await carried(c, "@mary agendar")
 
-    # 10-18 Abner: Abner says "Pode", then his sim → "@lisa pode agendar".
+    # 10-18: the partner says "Pode", then his sim → "@lisa pode agendar".
     c = Chat()
     await c.card()
     c.close_window()
@@ -299,7 +299,7 @@ async def burst_checks() -> None:
     boa = c.lucas("Boa !")
     sim = c.mine("sim")
     calls = len(c.stub.calls)
-    await c.say("Boa !", from_me=False, name="Lucas Santos", store=False, mid=boa)
+    await c.say("Boa !", from_me=False, name="Lucas Pires", store=False, mid=boa)
     check("[together] his sim, ingested with Lucas's message, booked it", c.cal.n("create") == 1)
     check("[together] without a model call", len(c.stub.calls) == calls)
     await c.say("sim", store=False, mid=sim)  # the sim's own activation, a moment later
@@ -314,7 +314,7 @@ async def burst_checks() -> None:
     sim = c.mine("sim")
     fix = c.mine("mas às 16h")
     c.stub.script = [{"actions": [{**CREATE, "start": "2027-03-05T16:00:00-03:00"}]}]
-    await c.say("blz", from_me=False, name="Lucas Santos", store=False, mid=m)
+    await c.say("blz", from_me=False, name="Lucas Pires", store=False, mid=m)
     check("[sim + correction] read as a correction: a new card", c.evo.cards() == 2 and c.cal.n("create") == 0)
     await c.say("sim", store=False, mid=sim)
     await c.say("mas às 16h", store=False, mid=fix)
@@ -367,7 +367,7 @@ async def refusal_checks() -> None:
     # suppressor would otherwise swallow it, and every yes after it would be read the same way.
     c = Chat()
     await c.card()
-    c.stub.script = [{"message": "Fica na Arlene Menna Barreto 253."}]
+    c.stub.script = [{"message": "Fica na Rua Exemplo 253."}]
     await c.say("qual o endereço mesmo?")
     c.stub.script = [{"actions": [dict(CREATE)]}]  # it re-proposes the same booking
     calls = len(c.stub.calls)

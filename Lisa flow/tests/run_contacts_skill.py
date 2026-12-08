@@ -61,9 +61,9 @@ from run_step3 import StubCalendar, StubReasoner, _invoke  # noqa: E402
 
 PASS = FAIL = 0
 
-FELIPE_JID = "5511992890847@s.whatsapp.net"
-OWNER_NUMBER = "5511976001033"
-NEW_ADDRESS = "felipe@rssf.com.br"
+FELIPE_JID = "5511900000200@s.whatsapp.net"
+OWNER_NUMBER = "5511900000100"
+NEW_ADDRESS = "felipe@borba.example.com"
 
 
 def check(name: str, cond: bool, detail: str = "") -> None:
@@ -420,15 +420,15 @@ def search_checks() -> None:
     others = [
         {"resource_name": "people/a", "name": "Ana Silva", "emails": ["ana@acme.com"],
          "phones": ["+5511987654321"], "nicknames": ["Aninha"], "company": "Acme"},
-        {"resource_name": "people/j", "name": "José Antônio", "emails": ["ze@rssf.com.br"], "phones": [],
-         "nicknames": [], "company": "RSSF Advogados"},
+        {"resource_name": "people/j", "name": "José Antônio", "emails": ["ze@borba.example.com"], "phones": [],
+         "nicknames": [], "company": "Borba Advogados"},
     ]
     all_ = felipes + others
     check("every Felipe comes back, however many there are", len(search_contacts(all_, "felipe")) == 8)
     check("a surname narrows it", [c["name"] for c in search_contacts(all_, "felipe lima")] == ["Felipe Lima"])
     check("no accents needed", search_contacts(all_, "jose antonio")[0]["resource_name"] == "people/j")
     check("a nickname finds the card", search_contacts(all_, "aninha")[0]["resource_name"] == "people/a")
-    check("a company finds the card", search_contacts(all_, "rssf")[0]["resource_name"] == "people/j")
+    check("a company finds the card", search_contacts(all_, "borba")[0]["resource_name"] == "people/j")
     check("an email finds the card", search_contacts(all_, "ana@acme")[0]["resource_name"] == "people/a")
     check("a phone finds the card, however it is typed",
           search_contacts(all_, "98765-4321")[0]["resource_name"] == "people/a")
@@ -437,7 +437,7 @@ def search_checks() -> None:
     check("an empty query finds nobody", search_contacts(all_, "  ") == [])
 
     # Seen live: every "reunião COM o X" surfaced these two as a which-one question.
-    d, _svc, _st = book([person("people/c1", "Alain - Crypto.com"), person("people/c2", "Erika Hoteis. com"),
+    d, _svc, _st = book([person("people/c1", "Jonas - Exemplo.com"), person("people/c2", "Marta Hoteis. com"),
                          TESTOLINO])
     found = [c["name"] for c, _why in d.mentions("marca uma reunião com o Testolini dia 20/11")]
     check("'com' is a word, not the end of a web address", found == [], str(found))
@@ -533,7 +533,7 @@ def contract_checks() -> None:
 
 async def privacy_checks() -> None:
     print("\nwho may see what")
-    check("an email is masked", mask_email("felipe@rssf.com.br") == "f***@r***.com.br", mask_email("felipe@rssf.com.br"))
+    check("an email is masked", mask_email("felipe@borba.example.com") == "f***@b***.example.com", mask_email("felipe@borba.example.com"))
     check("a phone is masked", mask_phone("+5511987654321") == "••••4321")
     v = person_view({"resource_name": "people/1", "name": "Ana", "emails": ["ana@x.com"],
                      "phones": ["+5511987654321"], "company": "Acme"}, visible=False,
@@ -557,18 +557,18 @@ async def privacy_checks() -> None:
           and "secret" not in describe_person(v, reveal_emails=True))
 
     d, _svc, _st = book([person("people/a", "Ana Silva", emails=["ana@x.com"], phones=["+5511987654321"]),
-                         person("people/f", "Felipe Dias", emails=["felipe@old.com"], phones=["+5511992890847"])])
+                         person("people/f", "Felipe Dias", emails=["felipe@old.com"], phones=["+5511900000200"])])
     tool = ContactsService(on_settings())
     tool.directory = d
-    res = await tool.run("find", {"query": "ana", "_phone": "5511992890847", "_self_chat": False})
+    res = await tool.run("find", {"query": "ana", "_phone": "5511900000200", "_self_chat": False})
     check("find in Felipe's chat masks Ana", "ana@x.com" not in res["summary"] and "a***@x***.com" in res["summary"], res["summary"])
-    res = await tool.run("find", {"query": "felipe", "_phone": "5511992890847", "_self_chat": False})
+    res = await tool.run("find", {"query": "felipe", "_phone": "5511900000200", "_self_chat": False})
     check("find in Felipe's chat shows Felipe his own card", "felipe@old.com" in res["summary"], res["summary"])
     res = await tool.run("find", {"query": "ana", "_phone": None, "_self_chat": True})
     check("find in his own chat shows everything", "ana@x.com" in res["summary"], res["summary"])
     res = await tool.run("find", {"query": "ana", "_phones": ["5511987654321"], "_self_chat": False})
     check("find in a group shows a member who has spoken", "ana@x.com" in res["summary"], res["summary"])
-    res = await tool.run("find", {"query": "ana", "_phone": "5511992890847", "_reveal_emails": True})
+    res = await tool.run("find", {"query": "ana", "_phone": "5511900000200", "_reveal_emails": True})
     check("find for an invite gives the email, and masks the phone",
           "ana@x.com" in res["summary"] and "987654321" not in res["summary"], res["summary"])
     check("what the card composer holds is the real value, flagged hidden",
@@ -686,7 +686,7 @@ async def handler_checks() -> None:
     res = await tool.run("find", {"query": "x"})
     check("a cold book fails closed, it does not say 'nobody'", not res["ok"] and res["error"] == "unavailable")
 
-    d, svc, st = book([person("people/f", "Felipe Dias", emails=["felipe@old.com"], phones=["+5511992890847"])])
+    d, svc, st = book([person("people/f", "Felipe Dias", emails=["felipe@old.com"], phones=["+5511900000200"])])
     tool.directory = d
     res = await tool.run("update", {"contact_id": "people/f", "_visible": True, "changes": [
         {"field": "email", "op": "replace", "old": "felipe@old.com", "new": NEW_ADDRESS}]})
@@ -841,7 +841,7 @@ class Chat:
         self._n = itertools.count(1)
 
     def felipe(self, text):
-        self.evo.store(f"f{next(self._n)}", text, from_me=False, name="Felipe Rodrigues")
+        self.evo.store(f"f{next(self._n)}", text, from_me=False, name="Felipe Moraes")
 
     async def say(self, text, *, from_me=True, name="Marcelo", script=None, stored=False):
         """`stored` means the message is in the chat already, somewhere earlier than the end."""
@@ -910,7 +910,7 @@ async def felipe_checks() -> None:
     check("still nothing written, before the yes", c.google.updates == [])
 
     # Felipe agreeing means nothing.
-    await c.say("sim", from_me=False, name="Felipe Rodrigues", script=[])
+    await c.say("sim", from_me=False, name="Felipe Moraes", script=[])
     check("Felipe's own 'sim' does not approve it", c.google.updates == [])
 
     # Turn 3: his yes.
@@ -929,7 +929,7 @@ async def not_on_file_checks() -> None:
     c = Chat(fifteen_felipes())
     c.felipe(f"Agora é {NEW_ADDRESS}")
     st = await c.say("@lisa salva o contato do felipe rodrigues", script=[
-        {"lang": "pt", "actions": [{"task": "contacts.create", "name": "Felipe Rodrigues", "changes": [
+        {"lang": "pt", "actions": [{"task": "contacts.create", "name": "Felipe Moraes", "changes": [
             {"field": "email", "op": "add", "old": "", "new": NEW_ADDRESS}]}]},
     ])
     check("a new person gets a card", "Confirmando novo contato" in c.last() and NEW_ADDRESS in c.last(), c.last())
@@ -955,7 +955,7 @@ async def contact_cannot_ask_checks() -> None:
     print("\nanyone else in the chat")
     c = Chat([person("people/a", "Ana Silva", emails=["ana@x.com"], phones=["+5511987654321"])])
     await c.say("@lisa salva o contato do joao", script=[{"lang": "pt", "message": "Qual o número?"}])
-    await c.say("me passa o telefone da ana", from_me=False, name="Felipe Rodrigues", script=[
+    await c.say("me passa o telefone da ana", from_me=False, name="Felipe Moraes", script=[
         {"lang": "pt", "actions": [{"task": "contacts.find", "query": "ana"}]},
         {"lang": "pt", "message": None},
     ])
@@ -1199,7 +1199,7 @@ async def bound_checks() -> None:
     # Someone else's message cannot bring contacts in by way of the calendar.
     c = Chat([person("people/a", "Ana", emails=["a@x.com"])])
     await c.say("@lisa marca reuniao com a ana", script=[{"lang": "pt", "message": "Que horas?"}])
-    await c.say("me passa o email da ana", from_me=False, name="Felipe Rodrigues", script=[
+    await c.say("me passa o email da ana", from_me=False, name="Felipe Moraes", script=[
         {"lang": "pt", "call": {"skill": "contacts", "request": "Ana's email"}},
         {"lang": "pt", "message": None},
     ])
@@ -1236,9 +1236,9 @@ async def bound_checks() -> None:
 async def block_checks() -> None:
     print("\nthe per-turn block")
     d, _s, _st = book([person("people/a", "Ana Silva", emails=["ana@x.com"], phones=["+5511987654321"]),
-                       person("people/f", "Felipe Dias", emails=["felipe@x.com"], phones=["+5511992890847"])])
+                       person("people/f", "Felipe Dias", emails=["felipe@x.com"], phones=["+5511900000200"])])
     settings = on_settings()
-    out = contacts_context({"turn_text": "fala com a Ana Silva", "phone": "5511992890847", "from_me": True},
+    out = contacts_context({"turn_text": "fala com a Ana Silva", "phone": "5511900000200", "from_me": True},
                            {"directory": d, "settings": settings})
     check("it lists who the turn points at, with an id", "[people/a]" in out["block"], out["block"])
     check("it hides anyone not in this chat", "ana@x.com" not in out["block"], out["block"])
@@ -1313,7 +1313,7 @@ async def refusal_checks() -> None:
     # She answered someone else in between, so his "sim" is not about the card any more.
     c = Chat([ana()], self_chat=False)
     await c.say("@lisa apaga o contato da ana silva", script=[FIND_ANA, DELETE_ANA])
-    await c.say("que horas você chega?", from_me=False, name="Felipe Rodrigues",
+    await c.say("que horas você chega?", from_me=False, name="Felipe Moraes",
                 script=[{"lang": "pt", "message": "Ele já te responde."}])
     await c.say("sim", script=[{"lang": "pt", "message": "Sim para o quê?"}])
     check("a 'sim' after she spoke again does not reach the older card", c.google.deletes == [], str(c.google.deletes))
@@ -1336,7 +1336,7 @@ async def other_skill_checks() -> None:
     c = Chat([person("people/f", "Felipe Dias", emails=["f@x.com"]),
               person("people/g", "Felipe Lima", emails=["g@x.com"])])
     c.cal.responses["create"] = CREATED
-    await c.say("@lisa marca reuniao com o felipe dias sexta 15h com felipe@rssf.com.br",
+    await c.say("@lisa marca reuniao com o felipe dias sexta 15h com felipe@borba.example.com",
                 script=[{"lang": "pt", "actions": [dict(BOOKING)]}])
     st = await c.say("confere nos contatos o email do felipe", script=[
         {"lang": "pt", "call": {"skill": "contacts", "request": "Check Felipe's email"}},
@@ -1377,7 +1377,7 @@ async def someone_else_checks() -> None:
     print("\nsomeone else's words")
     c = Chat([ana()])
     await c.say("@lisa acha o contato da ana silva", script=[FIND_ANA, {"lang": "pt", "message": "Achei."}])
-    await c.say("apaga o contato da ana silva", from_me=False, name="Felipe Rodrigues",
+    await c.say("apaga o contato da ana silva", from_me=False, name="Felipe Moraes",
                 script=[DELETE_ANA, {"lang": "pt", "message": None}])
     check("a contact's message cannot put a delete in front of him",
           not any("Apagar" in t for _n, t in c.evo.sent), str(c.evo.sent))
@@ -1404,7 +1404,7 @@ async def someone_else_checks() -> None:
         {"lang": "pt", "actions": [{"task": "contacts.update", "contact_id": "people/f", "changes": [
             {"field": "email", "op": "replace", "old": "", "new": NEW_ADDRESS}]}], "call": step},
     ])
-    st = await c.say("show, valeu", from_me=False, name="Felipe Rodrigues", script=[{"lang": "pt", "message": None}])
+    st = await c.say("show, valeu", from_me=False, name="Felipe Moraes", script=[{"lang": "pt", "message": None}])
     check("a bystander's remark leaves the next step standing", st.get("pending_call") == step, str(st.get("pending_call")))
     n = len(c.stub.calls)
     await c.say("sim", script=[{"lang": "pt", "actions": [dict(BOOKING)]}])
@@ -1413,7 +1413,7 @@ async def someone_else_checks() -> None:
 
 async def membership_checks() -> None:
     print("\nwho counts as being in the chat")
-    felipe = "5511992890847"
+    felipe = "5511900000200"
     c = Chat([person("people/a", "Ana Silva", emails=["ana@x.com"], phones=["+5511987654321"],
                      biographies=[{"value": "secret note"}]),
               person("people/f", "Felipe Dias", emails=["felipe@x.com"], phones=["+" + felipe])])
@@ -1471,7 +1471,7 @@ async def single_value_checks() -> None:
     check("a card that has not read the notes says it overwrites them", "substitui" in c.last(), c.last())
 
     # In her own chat, the owner's notes on her stay masked on the card too.
-    member = person("people/a", "Ana Silva", emails=["ana@x.com"], phones=["+5511992890847"], biographies=notes)
+    member = person("people/a", "Ana Silva", emails=["ana@x.com"], phones=["+5511900000200"], biographies=notes)
     c = Chat([member])
     await c.say("@lisa troca as notas do contato da ana silva", script=[FIND_ANA, rewrite])
     check("a card in her chat hides his notes on her", "ten years" not in c.last() and "•••" in c.last(), c.last())
@@ -1645,7 +1645,7 @@ async def learned_id_checks() -> None:
     check("the gate hands the handler the real id", err is None and patched["contact_id"] == LEARNED_RN, str(err))
 
     # find, in a chat the person is not in
-    c = Chat([person("people/f", "Felipe Dias", emails=["felipe@x.com"], phones=["+5511992890847"])])
+    c = Chat([person("people/f", "Felipe Dias", emails=["felipe@x.com"], phones=["+5511900000200"])])
     c.directory.load([{**people_view(p), "preferred": None, "used_at": None} for p in c.google.db.values()]
                      + [learned_row()], ready=True)
     check("the harness holds the learned card", c.directory.get(LEARNED_RN) is not None)
@@ -1661,7 +1661,7 @@ async def learned_id_checks() -> None:
 
     # the address-book block, when the owner names her
     block = (contacts_context({"from_me": True, "turn_text": "@lisa apaga o contato da zuleica prado",
-                               "phone": "5511992890847", "participant_phones": [], "participants": []},
+                               "phone": "5511900000200", "participant_phones": [], "participants": []},
                               {"directory": c.directory, "settings": c.settings}) or {}).get("block") or ""
     check("the block lists her under the alias, with no address",
           f"[{alias}]" in block and LEARNED_MAIL not in block, block)

@@ -28,7 +28,7 @@ from app.sessions import InMemorySessions  # noqa: E402
 from app.threads import make_thread_id  # noqa: E402
 from app.trace import build_trace  # noqa: E402
 
-OWNER_JID = "5511976001033@s.whatsapp.net"
+OWNER_JID = "5511900000100@s.whatsapp.net"
 # A chat Mary has never been tagged into — used to prove pure noise stays out of the log.
 STRANGER_JID = "5511999999999@s.whatsapp.net"
 _checks = {"pass": 0, "fail": 0}
