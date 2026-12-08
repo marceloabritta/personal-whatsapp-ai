@@ -45,14 +45,14 @@ from app.trace import build_trace  # noqa: E402
 from run_contacts_skill import ChatEvolution, book, person  # noqa: E402
 from run_step3 import StubCalendar  # noqa: E402
 
-OWNER_JID = "5511976001033@s.whatsapp.net"
-HER_NUMBER = "5511994220000"
+OWNER_JID = "5511900000100@s.whatsapp.net"
+HER_NUMBER = "5511900000310"
 HER_JID = f"{HER_NUMBER}@s.whatsapp.net"
 GROUP_JID = "120363041234567890@g.us"
-HER_NAME = "Laura"                       # what WhatsApp shows; her card says something else
-ONE = "laura@example.com"
-TWO = "laura@work.example.com"
-FELIPE = "felipe.rodrigues@example.com"
+HER_NAME = "Helena"                       # what WhatsApp shows; her card says something else
+ONE = "helena@example.com"
+TWO = "helena@work.example.com"
+FELIPE = "felipe.moraes@example.com"
 REPEAT = int(os.environ.get("LIVE_REPEAT", "3"))
 ONLY = {n for n in os.environ.get("LIVE_ONLY", "").split(",") if n}
 ASK = "@lisa agendar amanha 13hrs"       # the message of 2026-11-10, as he typed it
@@ -62,10 +62,10 @@ TOPIC = "@lisa agendar revisao do orcamento amanha 13hrs"
 
 
 def her_card(*emails) -> dict:
-    return person("people/laura", "Bbzao", emails=emails, phones=[f"+{HER_NUMBER}"])
+    return person("people/helena", "Bibi", emails=emails, phones=[f"+{HER_NUMBER}"])
 
 
-FELIPE_CARD = person("people/felipe", "Felipe Rodrigues", emails=[FELIPE])
+FELIPE_CARD = person("people/felipe", "Felipe Moraes", emails=[FELIPE])
 
 
 def settings() -> Settings:
@@ -141,8 +141,8 @@ def guests(action: dict) -> list:
 
 
 def household(c: Chat) -> None:
-    """The chat as it was: about the house, nothing about a meeting."""
-    c.other("Bbzao no hall da escada sabe se tem ponto para lampada alem do ponto para spot?")
+    """A chat about the house, nothing about a meeting."""
+    c.other("Bibi voce lembra se a gente tem lampada reserva pro corredor?")
     c.me("acho que tem, vejo quando chegar")
     c.other("ta bom")
 
@@ -184,7 +184,7 @@ async def two_addresses_is_a_question():
 async def the_address_used_last_time_wins():
     """Two addresses, and his last invite to her used the second: no question, that one goes on."""
     c = Chat([her_card(ONE, TWO)])
-    c.directory._contacts["people/laura"]["preferred"] = TWO
+    c.directory._contacts["people/helena"]["preferred"] = TWO
     household(c)
     st = await c.say(ASK)
     p = held(st)
@@ -195,7 +195,7 @@ async def the_address_used_last_time_wins():
 
 async def he_asks_for_the_other_one():
     c = Chat([her_card(ONE, TWO)])
-    c.directory._contacts["people/laura"]["preferred"] = TWO
+    c.directory._contacts["people/helena"]["preferred"] = TWO
     household(c)
     st = await c.say(ASK)
     first = guests(held(st))
@@ -248,7 +248,7 @@ async def he_names_someone_else():
     by name alone, so she may confirm who he is before the card: either way her address stays off."""
     c = Chat([her_card(ONE), FELIPE_CARD])
     household(c)
-    st = await c.say("@lisa marca uma reuniao com o Felipe Rodrigues amanha as 15h")
+    st = await c.say("@lisa marca uma reuniao com o Felipe Moraes amanha as 15h")
     p = held(st)
     said = c.last()
     about_felipe = guests(p) == [FELIPE] if p else "felipe" in said.lower()
@@ -260,7 +260,7 @@ async def he_names_someone_else():
 async def a_group_names_nobody():
     c = Chat([her_card(ONE)], jid=GROUP_JID)
     c.other("Alguem viu o jogo ontem?")
-    c.other("Vi, que jogo ruim", name="Felipe Rodrigues")
+    c.other("Vi, que jogo ruim", name="Felipe Moraes")
     st = await c.say(TOPIC)
     p = held(st)
     ok = (p.get("task") == "calendar.create" and not guests(p)

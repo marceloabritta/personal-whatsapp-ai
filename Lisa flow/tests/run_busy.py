@@ -48,7 +48,7 @@ from app.tools.calendar import (  # noqa: E402
 from app.trace import build_trace  # noqa: E402
 from run_step3 import FakeEvolution, StubReasoner  # noqa: E402
 
-CHAT = "5512996600002@s.whatsapp.net"     # a one-to-one chat with a partner
+CHAT = "5512900000400@s.whatsapp.net"     # a one-to-one chat with a partner
 # Far enough ahead that "what is left of today" never trims the day under test.
 DAY = "2031-03-12"
 SECRET = "Jantar com o conselho da Canary"
@@ -180,7 +180,7 @@ def said(text: str, *, mine: bool = True) -> dict:
     _mid["n"] += 1
     return {"data": {"key": {"remoteJid": CHAT, "fromMe": mine, "id": f"m{_mid['n']}"},
                      "message": {"conversation": text}, "messageTimestamp": 1930000000,
-                     "pushName": "Marcelo" if mine else "Marcos Arruda"}}
+                     "pushName": "Marcelo" if mine else "Marcos Teles"}}
 
 
 async def turn(graph, text: str, *, mine: bool = True) -> dict:
@@ -189,7 +189,7 @@ async def turn(graph, text: str, *, mine: bool = True) -> dict:
 
 
 def create(h: int, m: int = 0, *, end: str | None = None, **extra) -> dict:
-    a = {"task": "calendar.create", "title": "Marcelo & Marcos Arruda", "start": at(h, m), **extra}
+    a = {"task": "calendar.create", "title": "Marcelo & Marcos Teles", "start": at(h, m), **extra}
     if end:
         a["end"] = end
     return a

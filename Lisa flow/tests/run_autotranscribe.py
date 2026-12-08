@@ -49,9 +49,9 @@ from app.trace import build_trace  # noqa: E402
 from app.transcribe_reply import inline_body  # noqa: E402
 from app.whatsapp import chat_key, contact_cards  # noqa: E402
 
-OWNER = "5511976001033"
+OWNER = "5511900000100"
 OWNER_JID = f"{OWNER}@s.whatsapp.net"
-MAE = "5511976004417"
+MAE = "5511900000500"
 MAE_JID = f"{MAE}@s.whatsapp.net"
 GROUP = "120363042-1699"
 GROUP_JID = f"{GROUP}@g.us"
@@ -178,7 +178,7 @@ def text_upsert(text, *, mid="t1", jid=OWNER_JID, from_me=True):
 
 def card_upsert(*, mid="c1", jid=OWNER_JID, name="Mãe", number=MAE):
     vcard = (f"BEGIN:VCARD\nVERSION:3.0\nFN:{name}\n"
-             f"TEL;type=CELL;type=VOICE;waid={number}:+55 11 97600-4417\nEND:VCARD")
+             f"TEL;type=CELL;type=VOICE;waid={number}:+55 11 90000-0500\nEND:VCARD")
     return {"data": {"key": {"id": mid, "remoteJid": jid, "fromMe": True},
                      "message": {"contactMessage": {"displayName": name, "vcard": vcard}},
                      "messageTimestamp": 1730000000, "pushName": "Marcelo"}}
@@ -383,7 +383,7 @@ async def p5_setup_structure():
 
 async def p6_cards_and_groups():
     print("P6 — naming a chat: cards and group search")
-    vc = "TEL;type=CELL;waid=5511976004417:+55 11 97600-4417"
+    vc = "TEL;type=CELL;waid=5511900000500:+55 11 90000-0500"
     check("a vCard's waid is the chat key",
           contact_cards({"contactMessage": {"displayName": "Mãe", "vcard": vc}})[0]["number"] == MAE)
     check("a card with no waid falls back to the printed digits",
@@ -398,7 +398,7 @@ async def p6_cards_and_groups():
     groups = [
         {"chat_key": "g1", "label": "Futebol de terça", "last_ts": 1757700000},
         {"chat_key": "g2", "label": "Futebol terça, quadra nova", "last_ts": 1755000000},
-        {"chat_key": "g3", "label": "Casa Abritta", "last_ts": 1757790000},
+        {"chat_key": "g3", "label": "Casa Andrade", "last_ts": 1757790000},
     ]
     r = chatfind.rank("futebol", groups)
     check("a partial name matches both football groups",
@@ -407,7 +407,7 @@ async def p6_cards_and_groups():
           r["candidates"][0]["chat_key"] == "g1")
     r = chatfind.rank("futebol terca", groups)
     check("accents and word order are tolerated", r["matched"])
-    r = chatfind.rank("Casa Abritta", groups)
+    r = chatfind.rank("Casa Andrade", groups)
     check("an exact subject resolves to one", r["candidates"][0]["chat_key"] == "g3")
     r = chatfind.rank("zzz nothing", groups)
     check("nothing above threshold → the recent list, flagged as not-a-match",
@@ -555,13 +555,13 @@ async def p9_list_render():
                           "kind": "contact"},
                          {"n": 2, "chat_key": "b", "label": "Rafael", "direction": "inbound",
                           "kind": "contact"}],
-            "groups": [{"n": 3, "chat_key": "c", "label": "Casa Abritta", "direction": "inbound",
+            "groups": [{"n": 3, "chat_key": "c", "label": "Casa Andrade", "direction": "inbound",
                         "kind": "group"}]}
     out = fmt_list([{"data": data}], {})
     check("it is headed as the transcription list", out.startswith("*Transcription*"))
     check("contacts are titled", "*Contacts*" in out)
     check("groups are titled", "*Groups*" in out)
-    check("the group continues the contacts' numbering", " 3. Casa Abritta" in out)
+    check("the group continues the contacts' numbering", " 3. Casa Andrade" in out)
     check("directions use the fixed labels",
           "in & out" in out and "inbound" in out and "received" not in out)
     empty = fmt_list([{"data": {"contacts": [], "groups": []}}], {})
@@ -580,10 +580,10 @@ async def p9_list_render():
 
 # The exact card that broke: a landline listed FIRST, the WhatsApp number second.
 LIVE_VCARD = (
-    "BEGIN:VCARD\nVERSION:3.0\nN:;Bbzao;;;\nFN:Bbzao\n"
-    "TEL;type=Home:+55 11 4563-9572\n"
-    "TEL;type=Mobile;waid=5511994224000:+55 11 99422-4000\n"
-    "EMAIL;TYPE=Home:tp.laura@gmail.com\nEND:VCARD"
+    "BEGIN:VCARD\nVERSION:3.0\nN:;Bibi;;;\nFN:Bibi\n"
+    "TEL;type=Home:+55 11 3000-0300\n"
+    "TEL;type=Mobile;waid=5511900000300:+55 11 90000-0300\n"
+    "EMAIL;TYPE=Home:bibi@example.com\nEND:VCARD"
 )
 
 
@@ -591,11 +591,11 @@ async def p10_live_regressions():
     print("P10 — regressions from the first live run")
 
     # --- the wrong number was picked off a two-number card -------------------------------
-    card = contact_cards({"contactMessage": {"displayName": "Bbzao", "vcard": LIVE_VCARD}})[0]
+    card = contact_cards({"contactMessage": {"displayName": "Bibi", "vcard": LIVE_VCARD}})[0]
     check("a waid number beats a landline listed ABOVE it",
-          card["number"] == "5511994224000", detail=card["number"])
+          card["number"] == "5511900000300", detail=card["number"])
     check("both numbers are still offered as candidates",
-          [c["number"] for c in card["candidates"]] == ["551145639572", "5511994224000"])
+          [c["number"] for c in card["candidates"]] == ["551130000300", "5511900000300"])
     check("the landline is marked as not a WhatsApp account",
           card["candidates"][0]["wa"] is False and card["candidates"][1]["wa"] is True)
     check("one WhatsApp number is NOT ambiguous — there is nothing to ask",
@@ -613,15 +613,15 @@ async def p10_live_regressions():
           "1) 111" in _card_line(two_wa) and "2) 222" in _card_line(two_wa),
           detail=_card_line(two_wa))
     check("an unambiguous card just states the number it will use",
-          _card_line(card) == "[contact card: Bbzao · 5511994224000]", detail=_card_line(card))
+          _card_line(card) == "[contact card: Bibi · 5511900000300]", detail=_card_line(card))
     check("a non-WhatsApp number is called out in the line",
           "not on WhatsApp" in _card_line(no_wa))
 
     keys, views = _collect_cards([], [card])
     check("EVERY number on the card is a resolved id, so the other can still be chosen",
-          keys == ["551145639572", "5511994224000"], detail=str(keys))
+          keys == ["551130000300", "5511900000300"], detail=str(keys))
     check("and each carries the contact's name",
-          all(v["label"] == "Bbzao" for v in views.values()))
+          all(v["label"] == "Bibi" for v in views.values()))
 
     # --- the opening message changed language halfway through -----------------------------
     check("an English opener reads as English", detect_language("@lisa setup") == "en")
@@ -786,7 +786,7 @@ async def p12_layout():
 
 # ============ P13 — the group enrolment that failed live ==================================
 #
-# 2026-09-12: resolving "familia marciana" worked, but the enrol that followed sent the group's
+# 2026-09-12: resolving "familia silva" worked, but the enrol that followed sent the group's
 # NAME as chat_key instead of the id the resolver returned. The write gate refused it
 # (unresolved_id, correctly), the retry then tripped the duplicate-confirmation suppressor, and
 # the conversation dead-ended in silence. Group resolve was the ONE path still asking the model
@@ -794,15 +794,15 @@ async def p12_layout():
 
 LIVE_GROUPS_STATE = {
     "is_self_chat": True,
-    "listed_chats": {"1": "5511941261921-1363718480", "2": "5511941261921-1365590692"},
-    "seen_chat_keys": ["5511941261921-1363718480", "5511941261921-1365590692"],
+    "listed_chats": {"1": "5511900000600-1363000001", "2": "5511900000600-1365000002"},
+    "seen_chat_keys": ["5511900000600-1363000001", "5511900000600-1365000002"],
     "seen_chats": {
-        "5511941261921-1363718480": {"chat_key": "5511941261921-1363718480",
-                                     "label": "Fam\u00edlia Marciana", "kind": "group",
-                                     "chat_jid": "5511941261921-1363718480@g.us"},
-        "5511941261921-1365590692": {"chat_key": "5511941261921-1365590692",
+        "5511900000600-1363000001": {"chat_key": "5511900000600-1363000001",
+                                     "label": "Fam\u00edlia Silva", "kind": "group",
+                                     "chat_jid": "5511900000600-1363000001@g.us"},
+        "5511900000600-1365000002": {"chat_key": "5511900000600-1365000002",
                                      "label": "Fam\u00edlia SP", "kind": "group",
-                                     "chat_jid": "5511941261921-1365590692@g.us"},
+                                     "chat_jid": "5511900000600-1365000002@g.us"},
     },
 }
 
@@ -811,27 +811,27 @@ async def p13_group_enrolment():
     print("P13 — the group enrolment that failed live")
 
     # The exact action the model emitted.
-    action = {"task": "setup.enroll", "chat_key": "Fam\u00edlia Marciana", "confirmed": False,
+    action = {"task": "setup.enroll", "chat_key": "Fam\u00edlia Silva", "confirmed": False,
               "direction": "both"}
     patched, err = setup_resolve_gate("enroll", action, LIVE_GROUPS_STATE)
     check("the group NAME resolves to the id the resolver returned",
-          err is None and patched["chat_key"] == "5511941261921-1363718480",
+          err is None and patched["chat_key"] == "5511900000600-1363000001",
           detail=str(err or patched.get("chat_key")))
     check("and the write is enriched with the group's jid and kind",
-          patched.get("chat_jid") == "5511941261921-1363718480@g.us"
+          patched.get("chat_jid") == "5511900000600-1363000001@g.us"
           and patched.get("kind") == "group")
     check("accents and case do not matter",
-          setup_resolve_gate("enroll", {"chat_key": "familia marciana", "direction": "both"},
-                             LIVE_GROUPS_STATE)[0]["chat_key"] == "5511941261921-1363718480")
+          setup_resolve_gate("enroll", {"chat_key": "familia silva", "direction": "both"},
+                             LIVE_GROUPS_STATE)[0]["chat_key"] == "5511900000600-1363000001")
     check("the confirmation names the group, and says it is one",
-          "Fam\u00edlia Marciana" in compose_enroll(action, LIVE_GROUPS_STATE)
+          "Fam\u00edlia Silva" in compose_enroll(action, LIVE_GROUPS_STATE)
           and "(group)" in compose_enroll(action, LIVE_GROUPS_STATE),
           detail=compose_enroll(action, LIVE_GROUPS_STATE))
 
     # The preferred path: the resolver now numbers its candidates like the list does.
     check("enrolling by the number from the resolve works",
           setup_resolve_gate("enroll", {"ordinal": 2, "direction": "inbound"},
-                             LIVE_GROUPS_STATE)[0]["chat_key"] == "5511941261921-1365590692")
+                             LIVE_GROUPS_STATE)[0]["chat_key"] == "5511900000600-1365000002")
 
     # The rail is intact: only chats surfaced THIS loop, and never a coin toss.
     _, err = setup_resolve_gate("enroll", {"chat_key": "Some Other Group", "direction": "both"},
@@ -843,28 +843,28 @@ async def p13_group_enrolment():
     _, err = setup_resolve_gate("enroll", {"chat_key": "Fam\u00edlia", "direction": "both"}, dup)
     check("two chats with the same name ask for the number instead of guessing",
           err and "number" in err["summary"], detail=str(err))
-    _, err = setup_resolve_gate("enroll", {"chat_key": "Fam\u00edlia Marciana", "direction": "both"},
+    _, err = setup_resolve_gate("enroll", {"chat_key": "Fam\u00edlia Silva", "direction": "both"},
                                 {"is_self_chat": False})
     check("and none of this works outside the self-chat",
           err and err["error"] == "not_self_chat")
 
     # The resolver publishes ordinals, which is what makes "1" addressable at all.
-    chats = [{"kind": "group", "key": "g1", "jid": "g1@g.us", "label": "Fam\u00edlia Marciana",
+    chats = [{"kind": "group", "key": "g1", "jid": "g1@g.us", "label": "Fam\u00edlia Silva",
               "last_ts": 1789215672},
              {"kind": "group", "key": "g2", "jid": "g2@g.us", "label": "Fam\u00edlia SP",
               "last_ts": 1788899006}]
     ev = FakeEvolution(chats=chats, groups=[{"key": "g1", "jid": "g1@g.us",
-                                             "label": "Fam\u00edlia Marciana", "size": 9},
+                                             "label": "Fam\u00edlia Silva", "size": 9},
                                             {"key": "g2", "jid": "g2@g.us",
                                              "label": "Fam\u00edlia SP", "size": 4}])
     r = Roster()
     from app.tools.setup import RosterService
     svc = RosterService(Settings(MARY_TRIGGER_TAG="@lisa"), roster=r, evolution=ev)
-    res = await svc.run("resolve", {"query": "familia marciana"})
+    res = await svc.run("resolve", {"query": "familia silva"})
     check("a group resolve publishes ordinals for its candidates",
           res["data"]["ordinals"] == {"1": "g1", "2": "g2"}, detail=str(res["data"].get("ordinals")))
     check("the better name match leads, recency notwithstanding",
-          res["data"]["candidates"][0]["label"] == "Fam\u00edlia Marciana")
+          res["data"]["candidates"][0]["label"] == "Fam\u00edlia Silva")
 
     from app.tools.setup import GUIDANCE
     check("the model is told to enrol a group BY NUMBER",
@@ -885,8 +885,8 @@ def _history(texts):
             for i, t in enumerate(texts)]
 
 
-OLD_ATTEMPT = ["@lisa setup", "1", "group name familia marciana", "1", "in&out", "yes",
-               "the name is correct", "1", "Bbzao enrolled"]
+OLD_ATTEMPT = ["@lisa setup", "1", "group name familia silva", "1", "in&out", "yes",
+               "the name is correct", "1", "Bibi enrolled"]
 
 
 async def p14_setup_starts_clean():
@@ -906,7 +906,7 @@ async def p14_setup_starts_clean():
           re.fullmatch(r"── [^\n]+ ──\n\d{2}:\d{2} Marcelo: @lisa setup", content) is not None,
           detail=repr(content))
     check("none of the abandoned attempt reaches the model",
-          "familia marciana" not in str(reasoner.calls[0]["messages"]).lower()
+          "familia silva" not in str(reasoner.calls[0]["messages"]).lower()
           and "in&out" not in str(reasoner.calls[0]["messages"]))
     check("the cursor still skips the whole backlog",
           st.get("last_whatsapp_message_id") == "h8",
@@ -951,7 +951,7 @@ async def p14_setup_starts_clean():
 async def p15_enroll_target():
     print("P15 — enrolling without inventing a key")
     st = LIVE_GROUPS_STATE
-    key1 = "5511941261921-1363718480"
+    key1 = "5511900000600-1363000001"
 
     b = [x for x in output_schema_for("setup")["properties"]["actions"]["items"]["anyOf"]
          if x["properties"]["task"]["const"] == "setup.enroll"][0]
@@ -963,7 +963,7 @@ async def p15_enroll_target():
 
     # The two actions that actually failed.
     patched, err = setup_resolve_gate(
-        "enroll", {"chat_key": "__resolve_ordinal_1__", "label": "Fam\u00edlia Marciana",
+        "enroll", {"chat_key": "__resolve_ordinal_1__", "label": "Fam\u00edlia Silva",
                    "direction": "both"}, st)
     check("a placeholder key falls back to the label the model got right",
           err is None and patched["chat_key"] == key1, detail=str(err or patched.get("chat_key")))
@@ -973,7 +973,7 @@ async def p15_enroll_target():
     patched, err = setup_resolve_gate(
         "enroll", {"chat_key": "", "label": "Fam\u00edlia SP", "direction": "inbound"}, st)
     check("an empty key falls back to the label too",
-          err is None and patched["chat_key"] == "5511941261921-1365590692")
+          err is None and patched["chat_key"] == "5511900000600-1365000002")
 
     # The rail did not soften.
     _, err = setup_resolve_gate("enroll", {"chat_key": "__nope__", "direction": "both"}, st)
@@ -991,8 +991,8 @@ async def p15_enroll_target():
     check("an ambiguous label still asks rather than guessing", err and "number" in err["summary"])
 
     check("the confirmation still names the right group",
-          "Fam\u00edlia Marciana" in compose_enroll(
-              {"chat_key": "__resolve_ordinal_1__", "label": "Fam\u00edlia Marciana",
+          "Fam\u00edlia Silva" in compose_enroll(
+              {"chat_key": "__resolve_ordinal_1__", "label": "Fam\u00edlia Silva",
                "direction": "both"}, st))
 
     sc = output_schema_for("setup")

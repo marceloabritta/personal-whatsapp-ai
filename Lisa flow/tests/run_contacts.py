@@ -557,7 +557,7 @@ async def outbox_checks():
           d3._contacts["people/1"]["preferred"] == "ana.silva@acme.com")
 
     # Case. The model writes the address however the human typed it, so `preferred` was stored
-    # "Thiago.avelino@..." against an `emails` list holding it lowercase — `preferred in emails`
+    # "Ana.silva@..." against an `emails` list holding it lowercase — `preferred in emails`
     # was False and the preferred-address ordering silently never applied. That ordering only
     # matters for the contacts with 2+ addresses, which is exactly where it was needed.
     d4 = book()
@@ -619,8 +619,8 @@ async def link_checks():
     print("\nidentity links")
     from app.tools.calendar import GoogleCalendarService
 
-    felipe = "5511992890847"            # Felipe's 1:1; no card carries this number
-    felipe_e164 = "+5511992890847"
+    felipe = "5511900000200"            # Felipe's 1:1; no card carries this number
+    felipe_e164 = "+5511900000200"
     carla = "551134567890"              # the number on Carla's card
     carla_e164 = "+551134567890"
     owner = "5511900001111"

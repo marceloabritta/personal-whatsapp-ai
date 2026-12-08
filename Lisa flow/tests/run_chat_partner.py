@@ -35,11 +35,11 @@ from run_step3 import _invoke, _upsert, make_toolenv  # noqa: E402
 
 PASS = FAIL = 0
 
-LAURA_NUMBER = "5511994220000"
-LAURA_JID = f"{LAURA_NUMBER}@s.whatsapp.net"
+HELENA_NUMBER = "5511900000310"
+HELENA_JID = f"{HELENA_NUMBER}@s.whatsapp.net"
 GROUP_JID = "120363041234567890@g.us"
-ONE = "laura@example.com"
-TWO = "laura@work.example.com"
+ONE = "helena@example.com"
+TWO = "helena@work.example.com"
 RULE = '"This chat is one-to-one"'     # how the instructions refer to the line
 LINE = "This chat is one-to-one: "     # the line itself
 MARK = "[THIS CHAT: the person Marcelo is talking to]"
@@ -55,15 +55,15 @@ def check(name: str, cond: bool, detail: str = "") -> None:
         print(f"  FAIL {name}" + (f"  — {detail}" if detail else ""))
 
 
-def laura(*emails) -> dict:
+def helena(*emails) -> dict:
     # Saved under what he calls her, which is not the name WhatsApp shows.
-    return person("people/laura", "Bbzao", emails=emails, phones=[f"+{LAURA_NUMBER}"])
+    return person("people/helena", "Bibi", emails=emails, phones=[f"+{HELENA_NUMBER}"])
 
 
-def state(jid=LAURA_JID, **kw) -> dict:
+def state(jid=HELENA_JID, **kw) -> dict:
     phone = jid.split("@")[0] if jid.endswith("@s.whatsapp.net") else None
     return {"remote_jid": jid, "phone": phone, "is_self_chat": False, "from_me": True,
-            "partner_name": "Laura", "turn_text": "Marcelo: @lisa agendar amanha 13hrs", **kw}
+            "partner_name": "Helena", "turn_text": "Marcelo: @lisa agendar amanha 13hrs", **kw}
 
 
 def ctx(directory=None, **settings_kw) -> dict:
@@ -90,31 +90,31 @@ def which_chats() -> None:
 
 def the_line() -> None:
     print("\nthe line the model reads")
-    card = {"name": "Bbzao", "resource_name": "people/laura"}
-    with_card = chat_line("Marcelo", card, "Laura", book_ready=True, phone=LAURA_NUMBER) or ""
+    card = {"name": "Bibi", "resource_name": "people/helena"}
+    with_card = chat_line("Marcelo", card, "Helena", book_ready=True, phone=HELENA_NUMBER) or ""
     check("it says the chat is one-to-one", LINE in with_card)
-    check("names her as WhatsApp does", '"Laura"' in with_card, with_card)
-    check("and names the card she is saved as", '"Bbzao"' in with_card, with_card)
-    silent = chat_line("Marcelo", card, None, book_ready=True, phone=LAURA_NUMBER) or ""
+    check("names her as WhatsApp does", '"Helena"' in with_card, with_card)
+    check("and names the card she is saved as", '"Bibi"' in with_card, with_card)
+    silent = chat_line("Marcelo", card, None, book_ready=True, phone=HELENA_NUMBER) or ""
     check("she has not written yet: the card alone still says who she is",
-          LINE in silent and '"Bbzao"' in silent and "other speaker" not in silent, silent)
-    no_card = chat_line("Marcelo", None, "Joao Pereira", book_ready=True, phone=LAURA_NUMBER) or ""
+          LINE in silent and '"Bibi"' in silent and "other speaker" not in silent, silent)
+    no_card = chat_line("Marcelo", None, "Joao Pereira", book_ready=True, phone=HELENA_NUMBER) or ""
     check("no card on the number: the name from WhatsApp, and that the book has no card",
           '"Joao Pereira"' in no_card and "No card" in no_card, no_card)
-    bare = chat_line("Marcelo", None, "Joao Pereira", book_ready=False, phone=LAURA_NUMBER) or ""
+    bare = chat_line("Marcelo", None, "Joao Pereira", book_ready=False, phone=HELENA_NUMBER) or ""
     check("no address book: nothing is claimed about it",
           LINE in bare and "No card" not in bare and "address book" not in bare, bare)
     check("an opaque id has no number to look up, so nothing is claimed about the book either",
           "No card" not in (chat_line("Marcelo", None, "Joao", book_ready=True, phone=None) or ""))
     check("no card and no name: no line, rather than a person she would have to make up",
-          chat_line("Marcelo", None, None, book_ready=True, phone=LAURA_NUMBER) is None)
+          chat_line("Marcelo", None, None, book_ready=True, phone=HELENA_NUMBER) is None)
 
     print("\nthe name WhatsApp shows")
-    hist = [{"from_me": False, "push_name": "Laura", "ts": 10},
+    hist = [{"from_me": False, "push_name": "Helena", "ts": 10},
             {"from_me": True, "push_name": "Marcelo", "ts": 20},
-            {"from_me": False, "push_name": "Laura T", "ts": 30},
+            {"from_me": False, "push_name": "Helena T", "ts": 30},
             {"from_me": True, "push_name": "Marcelo", "ts": 40}]
-    check("the newest message of theirs names them", _partner_name(hist) == "Laura T")
+    check("the newest message of theirs names them", _partner_name(hist) == "Helena T")
     check("his own messages name nobody", _partner_name([hist[1], hist[3]]) is None)
     check("nor does an empty history", _partner_name([]) is None)
     odd = _partner_name([{"from_me": False, "ts": 1,
@@ -125,24 +125,24 @@ def the_line() -> None:
 
 def the_partner() -> None:
     print("\nwho the book says the chat is with")
-    d, _svc, _store = book([laura(ONE), person("people/ana", "Ana Silva", emails=["ana@x.com"])])
-    check("the card holding the chat's number", (d.chat_partner(LAURA_NUMBER) or {}).get("name") == "Bbzao")
+    d, _svc, _store = book([helena(ONE), person("people/ana", "Ana Silva", emails=["ana@x.com"])])
+    check("the card holding the chat's number", (d.chat_partner(HELENA_NUMBER) or {}).get("name") == "Bibi")
     check("nobody for a number on no card", d.chat_partner("5511900000000") is None)
     check("nobody for a chat with no number", d.chat_partner(None) is None)
-    twins, _svc, _store = book([laura(ONE), person("people/x", "Laura Trabalho", emails=["l@x.com"],
-                                                    phones=[f"+{LAURA_NUMBER}"])])
-    check("a number on two cards names neither", twins.chat_partner(LAURA_NUMBER) is None)
-    cold, _svc, _store = book([laura(ONE)])
+    twins, _svc, _store = book([helena(ONE), person("people/x", "Helena Trabalho", emails=["l@x.com"],
+                                                    phones=[f"+{HELENA_NUMBER}"])])
+    check("a number on two cards names neither", twins.chat_partner(HELENA_NUMBER) is None)
+    cold, _svc, _store = book([helena(ONE)])
     cold._ready = False
-    check("nobody while the book is not loaded", cold.chat_partner(LAURA_NUMBER) is None)
+    check("nobody while the book is not loaded", cold.chat_partner(HELENA_NUMBER) is None)
 
 
 def the_block() -> None:
     print("\nthe calendar's block, per kind of chat")
-    d, _svc, _store = book([laura(ONE), person("people/ana", "Ana Silva", emails=["ana@x.com"])])
+    d, _svc, _store = book([helena(ONE), person("people/ana", "Ana Silva", emails=["ana@x.com"])])
     b = block_of(state(), ctx(d))
     check("one-to-one, card on file: the line is there", LINE in b, b)
-    line = next((ln for ln in b.splitlines() if ln.startswith("- Bbzao")), "")
+    line = next((ln for ln in b.splitlines() if ln.startswith("- Bibi")), "")
     check("her address-book line carries her address and the mark", ONE in line and MARK in line, b)
     check("the line comes before the address book", b.index(LINE) < b.index("Address book"))
     _blk, patch = context_block_for("calendar", state(), ctx(d))
@@ -153,16 +153,16 @@ def the_block() -> None:
     check("someone else he names is listed, without the mark", ana and MARK not in ana, named)
     check("only one line is marked", named.count(MARK) == 1, named)
 
-    d2, _svc, _store = book([laura(ONE, TWO)])
+    d2, _svc, _store = book([helena(ONE, TWO)])
     two = block_of(state(), ctx(d2))
     check("two addresses on her card, neither used yet: a question, and still marked",
           "MORE THAN ONE" in two and MARK in two, two)
-    d2._contacts["people/laura"]["preferred"] = TWO
-    used = next((ln for ln in block_of(state(), ctx(d2)).splitlines() if ln.startswith("- Bbzao")), "")
+    d2._contacts["people/helena"]["preferred"] = TWO
+    used = next((ln for ln in block_of(state(), ctx(d2)).splitlines() if ln.startswith("- Bibi")), "")
     check("once one went on an invite, her line says to use it, and is still marked",
           f"{TWO}  (USED LAST TIME: use it)" in used and "ask which" not in used and MARK in used, used)
 
-    g = block_of(state(GROUP_JID, participant_phones=[LAURA_NUMBER]), ctx(d))
+    g = block_of(state(GROUP_JID, participant_phones=[HELENA_NUMBER]), ctx(d))
     check("a group gets no line and no mark", LINE not in g and MARK not in g, g)
     me = block_of({**state(f"{OWNER_NUMBER}@s.whatsapp.net"), "is_self_chat": True}, ctx(d))
     check("his chat with himself gets neither", LINE not in me and MARK not in me, me)
@@ -185,7 +185,7 @@ def the_block() -> None:
     # Five people named by full name fill the prompt's limit ahead of a bare phone hit.
     crowd = [person(f"people/c{i}", f"{first} Teste", emails=[f"{first.lower()}@x.com"])
              for i, first in enumerate(["Alfa", "Bravo", "Delta", "Gama", "Omega"])]
-    d3, _svc, _store = book([laura(ONE), *crowd])
+    d3, _svc, _store = book([helena(ONE), *crowd])
     text = "Marcelo: @lisa marca com Alfa Teste, Bravo Teste, Delta Teste, Gama Teste e Omega Teste"
     full = block_of(state(turn_text=text), ctx(d3))
     check("the chat's own card is never the one cut by the limit", MARK in full and ONE in full, full)
@@ -193,8 +193,8 @@ def the_block() -> None:
 
 def the_address_used_last_time() -> None:
     print("\nwhat the contacts skill is shown, for a card with two addresses")
-    d, _svc, _store = book([laura(ONE, TWO), person("people/ana", "Ana Silva", emails=["ana@x.com"])])
-    card = d._contacts["people/laura"]
+    d, _svc, _store = book([helena(ONE, TWO), person("people/ana", "Ana Silva", emails=["ana@x.com"])])
+    card = d._contacts["people/helena"]
     check("neither used yet: nothing is marked",
           "used last time" not in describe_person(person_view(card, visible=True)))
     card["preferred"] = TWO
@@ -219,7 +219,7 @@ def the_address_used_last_time() -> None:
 def the_prompt() -> None:
     print("\nthe rule, and where it sits in the prompt")
     s = on_settings()
-    d, _svc, _store = book([laura(ONE)])
+    d, _svc, _store = book([helena(ONE)])
     block = block_of(state(), ctx(d))
     p = system_prompt_for("calendar", s, context_block=block)
     stable = p[:p.stable_ends[0]]
@@ -243,7 +243,7 @@ async def through_the_graph() -> None:
     await c.say("@lisa agendar amanha 13hrs", script=[{"lang": "pt", "actions": []}])
     system = c.stub.calls[0]["system"]
     check("the model is told the chat is one-to-one", LINE in system)
-    check("with the name he goes by on WhatsApp", '"Felipe Rodrigues"' in system)
+    check("with the name he goes by on WhatsApp", '"Felipe Moraes"' in system)
     check("and which card is his", MARK in system and "felipe@oldfirm.com" in system)
 
     alone = Chat([felipe], self_chat=True)

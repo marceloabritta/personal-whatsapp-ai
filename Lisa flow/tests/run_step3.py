@@ -42,7 +42,7 @@ from app.skills.router import route_domain  # noqa: E402
 from app.threads import make_thread_id  # noqa: E402
 from app.trace import build_trace  # noqa: E402
 
-OWNER_JID = "5511976001033@s.whatsapp.net"
+OWNER_JID = "5511900000100@s.whatsapp.net"
 
 _checks = {"pass": 0, "fail": 0}
 

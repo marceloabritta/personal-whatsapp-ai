@@ -41,9 +41,9 @@ ONLY = {n for n in os.environ.get("LIVE_ONLY", "").split(",") if n}
 
 BRUNO_CARD = person("people/bruno", "Bruno Almeida Prado", emails=[BRUNO_MAIL], phones=[f"+{BRUNO}"])
 # Strangers whose names hold ordinary words of the conversation.
-STRANGERS = [person("people/x1", "Paula Grupo Capilar", phones=["+5511955550001"]),
-             person("people/x2", "Eva Fundos Imobiliarios", phones=["+5511955550002"]),
-             person("people/x3", "Rita Hoje Doces", phones=["+5511955550003"])]
+STRANGERS = [person("people/x1", "Paula Grupo Beleza", phones=["+5511955550001"]),
+             person("people/x2", "Eva Fundos Exemplo", phones=["+5511955550002"]),
+             person("people/x3", "Rita Hoje Bolos", phones=["+5511955550003"])]
 
 
 class Chat(PartnerChat):

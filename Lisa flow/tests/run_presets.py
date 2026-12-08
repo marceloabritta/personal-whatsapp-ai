@@ -44,9 +44,9 @@ from app.tools.calendar import GoogleCalendarService, apply_presets  # noqa: E40
 from app.tools.setup import RosterService  # noqa: E402
 from app.trace import build_trace  # noqa: E402
 
-OWNER = "5511976001033"
+OWNER = "5511900000100"
 OWNER_JID = f"{OWNER}@s.whatsapp.net"
-ANA = "5511976004417"
+ANA = "5511900000500"
 ANA_JID = f"{ANA}@s.whatsapp.net"
 START = "2026-11-12T10:00:00-03:00"
 

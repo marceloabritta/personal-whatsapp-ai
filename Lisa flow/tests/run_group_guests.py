@@ -73,9 +73,9 @@ def the_book(*, link_to: str = "learned/caio@example.org", caio_name: str = "Cai
     people = [
         person("people/bruno", "Bruno Almeida Prado", emails=[BRUNO_MAIL], phones=[f"+{BRUNO}"]),
         # Strangers an ordinary word of the conversation would otherwise bring in.
-        person("people/x1", "Paula Grupo Capilar", phones=["+5511955550001"]),
-        person("people/x2", "Eva Fundos Imobiliarios", phones=["+5511955550002"]),
-        person("people/x3", "Rita Hoje Doces", phones=["+5511955550003"]),
+        person("people/x1", "Paula Grupo Beleza", phones=["+5511955550001"]),
+        person("people/x2", "Eva Fundos Exemplo", phones=["+5511955550002"]),
+        person("people/x3", "Rita Hoje Bolos", phones=["+5511955550003"]),
     ]
     d, _svc, _store = book(people)
     learned = {"resource_name": "learned/caio@example.org", "name": caio_name, "emails": [CAIO_MAIL],
@@ -209,8 +209,8 @@ def the_block() -> None:
     check("group_line with no room is nothing", group_line("Marcelo", []) is None)
     check("group_room needs a loaded book", group_room(state(), on_settings(), None) == [])
 
-    named = block_of(state(turn_text=TRANSCRIPT + "\nMarcelo: e chama a Paula Grupo Capilar"), ctx(d))
-    paula = next((ln for ln in named.splitlines() if ln.startswith("- Paula Grupo Capilar")), "")
+    named = block_of(state(turn_text=TRANSCRIPT + "\nMarcelo: e chama a Paula Grupo Beleza"), ctx(d))
+    paula = next((ln for ln in named.splitlines() if ln.startswith("- Paula Grupo Beleza")), "")
     check("someone else he names is still listed, without the mark", paula and MARK not in paula, named)
     check("the marks stay on the two people here", named.count(MARK) == 2, named)
 

@@ -24,7 +24,7 @@ from app.sessions import InMemorySessions  # noqa: E402
 from app.threads import make_thread_id  # noqa: E402
 from app.trace import build_trace  # noqa: E402
 
-OWNER_JID = "5511976001033@s.whatsapp.net"
+OWNER_JID = "5511900000100@s.whatsapp.net"
 OTHER_JID = "5531888888888@s.whatsapp.net"
 PT_JID = "5521777777777@s.whatsapp.net"
 _checks = {"pass": 0, "fail": 0}
