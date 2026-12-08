@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import time
 
+from ..clients.evolution import send_target
 from ..identity import frame
 from ..state import MessageState
 from ..trace import Trace
@@ -100,7 +101,11 @@ async def act_node(
 ) -> dict:
     tid = state["trace_id"]
     jid = state["remote_jid"]
+    # Where the reply goes. `number` is the phone in a 1:1 and the group id in a group, and both
+    # send. Under a hidden id (@lid) it is neither, and a reply addressed to it is lost.
     number = state["number"]
+    if jid.endswith("@lid"):
+        number = send_target(jid, state.get("phone"))
     llm_state = state.get("llm_state") or "keep_listening"
     body = state.get("reply_body")
 

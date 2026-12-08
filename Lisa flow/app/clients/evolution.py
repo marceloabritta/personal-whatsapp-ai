@@ -327,9 +327,19 @@ def _as_ts(value) -> int:
         return 0
 
 
-def send_target(remote_jid: str) -> str:
+def send_target(remote_jid: str, phone: str | None = None) -> str:
     """What to pass as `number` when sending to this chat.
 
     A 1:1 takes the bare phone number, which is what every existing send does. A GROUP must take
-    the full `…@g.us` JID — the group id alone is not addressable."""
-    return remote_jid if (remote_jid or "").endswith("@g.us") else (remote_jid or "").split("@")[0]
+    the full `…@g.us` JID — the group id alone is not addressable.
+
+    A chat WhatsApp gives only under a hidden id (`…@lid`) takes its `phone` when the caller has
+    one (parse's `state["phone"]`, the twin Evolution reports beside it), and the full `…@lid` JID
+    otherwise. Never the bare digits: they are not a phone number, Evolution reads them as one
+    that is not on WhatsApp, and the send fails."""
+    jid = remote_jid or ""
+    if jid.endswith("@g.us"):
+        return jid
+    if jid.endswith("@lid"):
+        return phone or jid
+    return jid.split("@")[0]
