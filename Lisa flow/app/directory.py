@@ -495,17 +495,20 @@ class Directory:
         """[(participant, card or None)] for the people who have written in this chat, in order.
 
         `participants` is `state["participants"]`: [{"phone", "name"}], the owner left out. The card
-        is `member_card`'s: the person's own, or None when the book has nobody for that number."""
+        is `member_card`'s: the person's own, or None when the book has nobody for that number.
+        Someone WhatsApp shows only under a hidden id (`lid`, no phone) is listed with None: no
+        card can be tied to them, and a hidden id is never read as a number."""
         if not self._ready:
             return []
         out: list = []
         seen: set = set()
         for p in participants or []:
             phone = (p or {}).get("phone")
-            if not phone or phone in seen:
+            who = phone or (p or {}).get("lid")
+            if not who or who in seen:
                 continue
-            seen.add(phone)
-            out.append((p, self.member_card(phone, p.get("name"))))
+            seen.add(who)
+            out.append((p, self.member_card(phone, p.get("name")) if phone else None))
         return out
 
     async def search(self, query: str) -> list:

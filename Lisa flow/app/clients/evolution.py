@@ -270,7 +270,14 @@ class Evolution:
         WhatsApp LID addressing: a 1:1 chat's inbound messages persist under the
         contact's `…@lid` JID while we send to the phone `…@s.whatsapp.net`. Querying
         `remoteJid` alone returns only our own outbound; Evolution records the phone
-        JID as `key.remoteJidAlt` on the LID rows, so we ask both ways and merge."""
+        JID as `key.remoteJidAlt` on the LID rows, so we ask both ways and merge.
+
+        One message can also be stored twice under the same id, and in a group the second copy
+        often lacks the sender: no `participant`, no `participantAlt`, and the raw `…@lid` where the
+        WhatsApp name belongs. Whichever copy came last used to win. On 2026-12-09 that was the bare
+        copy of a guest's "6f às 16h?", so the group's list of people never had him, and his
+        meeting was booked without him and without a question. Copies are merged by `_merge_copy`,
+        field by field, so a fuller copy always counts."""
         import asyncio
 
         pages = await asyncio.gather(
@@ -283,32 +290,71 @@ class Evolution:
             rid = key.get("id")
             if not rid:
                 continue
-            info = media_info(row.get("message"))
-            by_id[rid] = {
-                "id": rid,
-                "from_me": bool(key.get("fromMe")),
-                # Who actually spoke. In a group `remoteJid` is the group, so without this the
-                # sender of every line is unknown and nobody in a group can be identified at all.
-                # Both spellings are carried: inbound rows persist under `@lid` while we send to
-                # the phone JID, and only an `@s.whatsapp.net` value is a real phone number.
-                "participant": key.get("participant") or None,
-                "participant_alt": key.get("participantAlt") or None,
-                "text": extract_text(row.get("message")).strip(),
-                "push_name": row.get("pushName"),
-                "ts": int(row.get("messageTimestamp") or 0),
-                # Provenance: a voice note carries no text here — context transcribes it
-                # and the transcript is annotated as audio-sourced downstream.
-                "is_audio": info["type"] == "audio",
-                # Image/PDF provenance — context downloads the bytes and attaches a block;
-                # declared mimetype/filename gate PDFs and title the document block.
-                "media_type": info["type"],
-                "media_mimetype": info["mimetype"],
-                "media_filename": info["filename"],
-                # Forwarded contact cards — the only way a contact is enrolled for
-                # auto-transcription, so the key has to survive a context reseed.
-                "contact_cards": contact_cards(row.get("message")),
-            }
+            rec = history_record(row)
+            by_id[rid] = _merge_copy(by_id[rid], rec) if rid in by_id else rec
         return sorted(by_id.values(), key=lambda r: r["ts"])
+
+
+def _is_jid(value) -> bool:
+    """A raw WhatsApp id where a name should be: what the bare copy of a message carries."""
+    v = str(value or "").strip()
+    return "@" in v and v.split("@", 1)[0].split(":")[0].isdigit()
+
+
+def _merge_copy(a: dict, b: dict) -> dict:
+    """Two stored copies of one message, as one record: every field from the copy that has it.
+
+    A sender (`participant`, `participant_alt`) and a text are taken from whichever copy has one.
+    A real WhatsApp name beats a raw id, and a raw id beats nothing. The earlier timestamp stands:
+    the copies are a second apart at most."""
+    out = dict(a)
+    for k, v in b.items():
+        cur = out.get(k)
+        if k == "push_name":
+            if v and (not cur or (_is_jid(cur) and not _is_jid(v))):
+                out[k] = v
+        elif k == "ts":
+            out[k] = min(x for x in (cur, v) if x) if (cur or v) else 0
+        elif k == "contact_cards":
+            out[k] = cur or v
+        elif not cur and v:
+            out[k] = v
+    return out
+
+
+def history_record(row: dict) -> dict:
+    """One stored Evolution message as `fetch_history`'s record."""
+    key = row.get("key") or {}
+    info = media_info(row.get("message"))
+    participant = key.get("participant") or None
+    push_name = row.get("pushName")
+    if not participant and _is_jid(push_name) and str(push_name).endswith("@lid"):
+        # A bare copy with no twin still names its sender, in the one field it kept.
+        participant = str(push_name).strip()
+    return {
+        "id": key.get("id"),
+        "from_me": bool(key.get("fromMe")),
+        # Who actually spoke. In a group `remoteJid` is the group, so without this the
+        # sender of every line is unknown and nobody in a group can be identified at all.
+        # Both spellings are carried: inbound rows persist under `@lid` while we send to
+        # the phone JID, and only an `@s.whatsapp.net` value is a real phone number.
+        "participant": participant,
+        "participant_alt": key.get("participantAlt") or None,
+        "text": extract_text(row.get("message")).strip(),
+        "push_name": push_name,
+        "ts": int(row.get("messageTimestamp") or 0),
+        # Provenance: a voice note carries no text here — context transcribes it
+        # and the transcript is annotated as audio-sourced downstream.
+        "is_audio": info["type"] == "audio",
+        # Image/PDF provenance — context downloads the bytes and attaches a block;
+        # declared mimetype/filename gate PDFs and title the document block.
+        "media_type": info["type"],
+        "media_mimetype": info["mimetype"],
+        "media_filename": info["filename"],
+        # Forwarded contact cards — the only way a contact is enrolled for
+        # auto-transcription, so the key has to survive a context reseed.
+        "contact_cards": contact_cards(row.get("message")),
+    }
 
 
 def _as_ts(value) -> int:
