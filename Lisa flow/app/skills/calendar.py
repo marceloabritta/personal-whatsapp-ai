@@ -211,8 +211,17 @@ def group_line(owner: str, room: list) -> str | None:
         return None
     parts = []
     for p, card in room:
-        who = f'"{p.get("name")}"' if p.get("name") else f"the person writing from {p.get('phone')}"
-        if card is None:
+        if p.get("name"):
+            who = f'"{p.get("name")}"'
+        elif p.get("phone"):
+            who = f"the person writing from {p.get('phone')}"
+        else:
+            # The transcript labels them with this id, and his @-mentions of them carry its digits.
+            who = f'the person writing as "{p.get("lid")}"'
+        if card is None and not p.get("phone"):
+            parts.append(f"{who} (WhatsApp hides their number, so no card in {owner}'s contacts "
+                         f"is theirs)")
+        elif card is None:
             parts.append(f"{who} (no card in {owner}'s contacts has their number)")
         else:
             parts.append(f'{who} (in the address book: "{card.get("name") or "(unnamed)"}", the line '

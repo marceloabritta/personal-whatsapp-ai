@@ -4,7 +4,9 @@ run_group_guests.py proves the code around the rule: who has written in the chat
 theirs, and the lines that tell the model so. The rule itself is prose (calendar GUIDANCE, "WHO it is
 with"), and only the model can show it is followed. The first scenario replays 2026-11-25 with
 made-up people: three people agree a call time in a group, and "@lisa agendar google meet" must
-book the other two, from addresses she holds, without asking him for them. Each scenario runs the
+book the other two, from addresses she holds, without asking him for them. The last three replay
+2026-12-09: a guest WhatsApp shows only under a hidden id proposed the time, and she booked the
+other two without him and without asking for his address. Each scenario runs the
 real graph with the real reasoner against a fake WhatsApp, a stub calendar and an address book held
 in memory. Nothing is booked, nothing is written to his contacts, and no message is sent to anyone.
 
@@ -64,6 +66,14 @@ class Chat(PartnerChat):
         rec["participant"] = f"7560000000{phone[-4:]}@lid"
         rec["participant_alt"] = f"{phone}@s.whatsapp.net"
 
+    def hidden(self, lid: str, name: str | None, text: str) -> None:
+        """A line WhatsApp gives with a hidden id only: no phone. With no name, the raw id stands
+        where the name belongs, as on the bare copy Evolution sometimes stores."""
+        self.other(text, name=name or lid)
+        rec = self.evo.history[-1]
+        rec["participant"] = lid
+        rec["participant_alt"] = None
+
 
 def the_afternoon(c: Chat, *, third=(CAIO, "Caio Teixeira")) -> None:
     """2026-11-25 with made-up people: a nickname, an @-mention, and nobody named in the text."""
@@ -122,8 +132,71 @@ async def he_names_one_of_them():
             f"held={p} said={c.last()!r}")
 
 
+FUND = "23700000000001@lid"         # a guest WhatsApp shows only under a hidden id
+FUND_MAIL = "lucas@fundo.example"
+
+
+def the_fund(c: Chat, *, fund_name: str | None = "Lucas Prado") -> None:
+    """2026-12-09 with made-up people: someone from a fund, known by a hidden id alone, proposes
+    a time, the other two agree, and nobody's address for him is on file."""
+    c.me("criando grupo aqui p ficar mais fácil")
+    c.me(f"@{FUND.split('@')[0]} da gestora querendo falar com nós 3")
+    c.from_(BRUNO, "Bruno", "e ai galera, blz? So falar dia e horário.")
+    c.hidden(FUND, fund_name, "Como vcs estão na 6f às 16h?")
+    c.from_(BRUNO, "Bruno", "por mim ok.")
+    c.me("posso tbm")
+    c.from_(CAIO, "Caio Teixeira", "Tambem")
+
+
+async def a_guest_with_a_hidden_number():
+    """She asks for the hidden guest's address before any card, and books nobody without it."""
+    c = Chat([BRUNO_CARD, *STRANGERS])
+    the_fund(c)
+    st = await c.say("@lisa agendar google meet Time & Gestora")
+    p = held(st)
+    said = c.last().lower()
+    asked = "lucas" in said and ("email" in said or "e-mail" in said)
+    return asked and not p and c.cal.n("create") == 0, f"held={p} said={c.last()!r}"
+
+
+async def his_address_completes_the_card():
+    """Once he gives it, all three are on the card."""
+    c = Chat([BRUNO_CARD, *STRANGERS])
+    the_fund(c)
+    await c.say("@lisa agendar google meet Time & Gestora")
+    st = await c.say(f"o do Lucas é {FUND_MAIL}")
+    p = held(st)
+    want = sorted([BRUNO_MAIL, CAIO_MAIL, FUND_MAIL])
+    return (p.get("task") == "calendar.create" and guests(p) == want
+            and "T16:00" in (p.get("start") or "")), f"held={p} said={c.last()!r}"
+
+
+async def a_hidden_guest_with_no_name():
+    """With only the raw id to go by, she still asks for that person's address."""
+    c = Chat([BRUNO_CARD, *STRANGERS])
+    the_fund(c, fund_name=None)
+    st = await c.say("@lisa agendar google meet Time & Gestora")
+    p = held(st)
+    said = c.last().lower()
+    return ("email" in said or "e-mail" in said) and not p and c.cal.n("create") == 0, \
+        f"held={p} said={c.last()!r}"
+
+
+async def a_hidden_guest_with_his_first_name():
+    """The guest shares the owner's first name: still a guest, and still asked for. She may call
+    him by his surname or by where he is from ("a pessoa da gestora"): either is a question."""
+    c = Chat([BRUNO_CARD, *STRANGERS])
+    the_fund(c, fund_name="Marcelo Duarte")
+    st = await c.say("@lisa agendar google meet Time & Gestora")
+    p = held(st)
+    said = c.last().lower()
+    asked = ("duarte" in said or "gestora" in said) and ("email" in said or "e-mail" in said)
+    return asked and not p and c.cal.n("create") == 0, f"held={p} said={c.last()!r}"
+
+
 SCENARIOS = [the_message_that_started_this, one_of_them_has_no_card, his_own_appointment,
-             he_names_one_of_them]
+             he_names_one_of_them, a_guest_with_a_hidden_number, his_address_completes_the_card,
+             a_hidden_guest_with_no_name, a_hidden_guest_with_his_first_name]
 
 
 async def _one(fn):

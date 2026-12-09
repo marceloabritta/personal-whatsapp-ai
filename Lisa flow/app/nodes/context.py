@@ -12,6 +12,7 @@ already read finds nothing new, and ends without a model call (`route_after_cont
 from __future__ import annotations
 
 import asyncio
+import re
 
 from langchain_core.messages import RemoveMessage
 
@@ -88,6 +89,9 @@ def _participant_phones(records: list[dict]) -> list[str]:
     return out
 
 
+_RAW_ID = re.compile(r"^\d+(:\d+)?@[a-z.]+$")
+
+
 def _participants(records: list[dict]) -> list[dict]:
     """[{"phone", "name"}] for everyone but the owner who has written in this chat, first speaker
     first. `name` is the WhatsApp name of their newest message that has one, cut to one short line
@@ -96,26 +100,53 @@ def _participants(records: list[dict]) -> list[dict]:
 
     It is how a group's people get a card. The transcript labels each line with that name, which
     the address-book scan strips, and in a group people are rarely named in the text: he calls them
-    by nicknames or @-mentions, which arrive as opaque ids."""
+    by nicknames or @-mentions, which arrive as opaque ids.
+
+    Someone WhatsApp shows only under a hidden id (`…@lid`, no phone on any of their lines) is in
+    the room too, as {"phone": None, "lid": "<digits>@lid", "name"}: nobody's card is tied to them,
+    but they are one of the people a meeting here is with, and the calendar asks for their address
+    like anyone else's. Left out, they were silently dropped from a booking on 2026-12-09. Their
+    hidden id is never used as a phone. When another of their lines does carry a phone, that line
+    names them and the hidden id folds into it."""
+    lid_phone: dict[str, str] = {}
+    for r in records:
+        lid, alt = r.get("participant"), r.get("participant_alt")
+        if (lid and str(lid).endswith("@lid") and alt and str(alt).endswith("@s.whatsapp.net")
+                and chat_key(alt)):
+            lid_phone[str(lid)] = chat_key(alt)
     order: list[str] = []
+    hidden: set[str] = set()
     named: dict[str, tuple[int, str]] = {}
     for r in records:
         if r.get("from_me"):
             continue
-        phone = None
+        who = None
         for jid in (r.get("participant"), r.get("participant_alt")):
             if jid and str(jid).endswith("@s.whatsapp.net"):
-                phone = chat_key(jid)
+                who = chat_key(jid)
                 break
-        if not phone:
+        lid = r.get("participant")
+        if not who and lid and str(lid).endswith("@lid"):
+            who = lid_phone.get(str(lid))
+            if not who:
+                who = str(lid)
+                hidden.add(who)
+        if not who:
             continue
-        if phone not in order:
-            order.append(phone)
-        name = " ".join(str(r.get("push_name") or "").replace('"', "").split())[:40].strip()
+        if who not in order:
+            order.append(who)
+        raw = str(r.get("push_name") or "")
+        # A bare copy carries the sender's raw id where the name belongs: that is no name.
+        name = "" if _RAW_ID.match(raw.strip()) else " ".join(raw.replace('"', "").split())[:40].strip()
         ts = r.get("ts") or 0
-        if name and (phone not in named or ts >= named[phone][0]):
-            named[phone] = (ts, name)
-    return [{"phone": p, "name": named[p][1] if p in named else None} for p in order]
+        if name and (who not in named or ts >= named[who][0]):
+            named[who] = (ts, name)
+    out = []
+    for w in order:
+        name = named[w][1] if w in named else None
+        out.append({"phone": None, "lid": w, "name": name} if w in hidden
+                   else {"phone": w, "name": name})
+    return out
 
 
 def _partner_name(records: list[dict]) -> str | None:
