@@ -234,8 +234,9 @@ services:
   # session runs `ssh secretaria-droplet docker exec -i whatsapp_mcp python -m app.mcp`, its own
   # process over stdio, and the container only stays up for that. Its env is the least it needs:
   # Evolution, its own database login (role whatsapp_mcp: SELECT on lisa_search, and it owns
-  # mcp_log, where every send is recorded), the owner's name and clock. No model, Google or
-  # transcription keys.
+  # mcp_log, where every send is recorded; it may also read and add to lisa_log.transcripts,
+  # Lisa's transcript table), the owner's name and clock, and the AssemblyAI key for
+  # transcribe_voice_note. No model or Google keys.
   # Restarting it cuts the open sessions; Claude reconnects with /mcp. Lisa never depends on it.
   whatsapp_mcp:
     container_name: whatsapp_mcp
@@ -263,6 +264,13 @@ services:
       # webhook for messages it sends itself, so without this she would never see them. Unset =
       # she is not told.
       DISPATCHER_URL: http://dispatcher:8090/webhook
+      # transcribe_voice_note: Lisa's transcription service, with her transcript table as the
+      # shared cache, so a note is paid for once and search and Lisa see it. Paid transcriptions
+      # are capped per day; one already transcribed is free and not counted.
+      ASSEMBLYAI_API_KEY: ${ASSEMBLYAI_API_KEY}
+      ASSEMBLYAI_LANGUAGE: auto
+      LOG_SCHEMA: lisa_log
+      MCP_TRANSCRIBE_DAILY_CAP: "60"
     networks:
       - evolution-net
 
