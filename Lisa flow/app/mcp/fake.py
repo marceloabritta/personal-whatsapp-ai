@@ -34,7 +34,8 @@ def _group() -> dict:
 class FakeEvolution:
     def __init__(self, *, state: Optional[str] = "open", recent: Optional[dict] = None,
                  groups: Optional[dict] = None, contacts: Optional[list] = None,
-                 on_whatsapp: Optional[dict] = None, fail: bool = False) -> None:
+                 on_whatsapp: Optional[dict] = None, fail: bool = False,
+                 send_fails: bool = False) -> None:
         self.state = state
         self.recent = recent or {}
         self.groups = groups if groups is not None else {FOUNDERS: _group()}
@@ -47,6 +48,8 @@ class FakeEvolution:
         self.on_whatsapp = on_whatsapp if on_whatsapp is not None else {
             NEWCOMER: True, "5511999990050": True}
         self.fail = fail
+        self.send_fails = send_fails
+        self.sent: list[dict] = []
         self.calls: list[tuple] = []
 
     def _maybe_fail(self, op: str, *args) -> None:
@@ -81,13 +84,60 @@ class FakeEvolution:
         self.calls.append(("fetch_owner_jid",))
         return None if self.fail else OWNER_KEY
 
+    async def send_text(self, number: str, text: str, *, quoted: Optional[dict] = None):
+        self.calls.append(("send_text", number))
+        if self.fail or self.send_fails:
+            return None
+        msg_id = f"3EB0SENT{len(self.sent) + 1:04d}"
+        self.sent.append({"number": number, "text": text, "quoted": quoted, "id": msg_id})
+        return msg_id
 
-async def open_fake(owner_name: str = "Marcelo", **evo_kwargs):
-    """(reader, closers) over the invented dataset, as server.open_reader returns them."""
+
+class FakeSendLog:
+    """mcp_log.sends in memory. `down` makes every write fail."""
+
+    def __init__(self, *, ready: bool = True, down: bool = False) -> None:
+        self.ready = ready
+        self.down = down
+        self.rows: list[dict] = []
+
+    def _gate(self) -> None:
+        if self.down:
+            raise ConnectionError("database down")
+
+    async def start(self, *, chat, target, text, reply_to, client) -> int:
+        self._gate()
+        self.rows.append({"chat": chat, "target": target, "text": text, "reply_to": reply_to,
+                          "client": client, "outcome": "sending", "wa_message_id": None,
+                          "rule": None})
+        return len(self.rows)
+
+    async def finish(self, row_id, outcome, *, wa_id=None, rule=None) -> None:
+        self._gate()
+        self.rows[row_id - 1].update(outcome=outcome, wa_message_id=wa_id or None, rule=rule)
+
+    async def refused(self, *, chat, text, rule, client) -> None:
+        self._gate()
+        self.rows.append({"chat": chat, "text": text, "rule": rule, "client": client,
+                          "outcome": "refused"})
+
+    async def sent_today(self) -> int:
+        self._gate()
+        return sum(1 for r in self.rows if r["outcome"] == "sent")
+
+
+async def open_fake(owner_name: str = "Marcelo", *, send_enabled: bool = True,
+                    send_log: Optional[FakeSendLog] = None, **evo_kwargs):
+    """(reader, sender, closers) over the invented dataset, as server.open_services returns
+    them. Sending is on, into FakeEvolution: nothing leaves the process."""
     from ..history.fake import FakeHistoryStore
     from ..history.tools import zone
     from .reader import Reader
+    from .sender import Sender
 
     store = FakeHistoryStore(owner_name=owner_name)
-    return Reader(store, FakeEvolution(**evo_kwargs), tz=zone("America/Sao_Paulo"),
-                  owner_name=owner_name), []
+    reader = Reader(store, FakeEvolution(**evo_kwargs), tz=zone("America/Sao_Paulo"),
+                    owner_name=owner_name)
+    sender = Sender(reader, enabled=send_enabled,
+                    log_store=send_log if send_log is not None else FakeSendLog())
+    return reader, sender, []

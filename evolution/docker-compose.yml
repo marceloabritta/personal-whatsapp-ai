@@ -233,8 +233,9 @@ services:
   # WhatsApp for the Claude sessions on the owner's Mac (Lisa flow/app/mcp/). Nothing listens: each
   # session runs `ssh secretaria-droplet docker exec -i whatsapp_mcp python -m app.mcp`, its own
   # process over stdio, and the container only stays up for that. Its env is the least it needs:
-  # Evolution, a read-only login to the search index (role whatsapp_mcp: SELECT on lisa_search, and
-  # its own schema mcp_log), the owner's name and clock. No model, Google or transcription keys.
+  # Evolution, its own database login (role whatsapp_mcp: SELECT on lisa_search, and it owns
+  # mcp_log, where every send is recorded), the owner's name and clock. No model, Google or
+  # transcription keys.
   # Restarting it cuts the open sessions; Claude reconnects with /mcp. Lisa never depends on it.
   whatsapp_mcp:
     container_name: whatsapp_mcp
@@ -253,6 +254,11 @@ services:
       OWNER_NAME: "Marcelo"
       OWNER_TIMEZONE: America/Sao_Paulo
       MCP_DATABASE_URL: postgresql://whatsapp_mcp:${WHATSAPP_MCP_DB_PASSWORD}@postgres:5432/evolution
+      # send_message: one text from his account, after his yes in Claude Code (an `ask`
+      # permission rule on his Mac). No cap on how many, his choice. Lisa does not see a send as
+      # it happens (Evolution posts no webhook for its own sends). "false" refuses every send and
+      # leaves reading as it is.
+      MCP_SEND_ENABLED: "true"
     networks:
       - evolution-net
 

@@ -116,7 +116,14 @@ server over SSH and talks to it on stdin/stdout:
 It reads the history index (`lisa_search`) through its own read-only database login
 (`whatsapp_mcp`), and contacts, groups and the newest messages from Evolution. It holds no model,
 Google or transcription keys. The code is in `Lisa flow/app/mcp/`; `python -m app.mcp --fake` runs it
-over invented data, and `tests/run_mcp_read.py` checks it. For now it only reads.
+over invented data, and `tests/run_mcp_read.py` and `tests/run_mcp_send.py` check it.
+
+`send_message` sends one text from the owner's own account. Claude Code asks him before every send
+(an `ask` permission rule on his Mac), and the server refuses an empty or over-long text, or a
+recipient that is neither a chat he has nor a number on WhatsApp. Every attempt is recorded in
+`mcp_log.sends`. Lisa does not see these sends as they happen: Evolution posts no webhook for a
+message it sends itself, so a text opening with `@lisa` does not summon her. She reads it later, in
+the chat's history. `MCP_SEND_ENABLED: "false"` turns sending off and leaves reading as it is.
 
 ## Adding a new flow without risking the core
 
