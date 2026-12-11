@@ -69,10 +69,6 @@ class FakeRedis:
         value, expiry = self.data.get(key, (None, 0.0))
         return value if value and time.time() < expiry else None
 
-    async def exists(self, *keys: str) -> int:  # the MCP echo check asks this of his messages
-        self._call()
-        return sum(1 for k in keys if k in self.data and time.time() < self.data[k][1])
-
 
 class LogLines(logging.Handler):
     def __init__(self) -> None:

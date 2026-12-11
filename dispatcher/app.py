@@ -4,7 +4,6 @@ One WhatsApp number → one Evolution instance → one webhook URL. Evolution ca
 by message content, so this thin service reads the summon @tag (and per-chat window
 ownership) and forwards the *raw, unmodified* payload to the flow that owns the turn:
 
-    (his own, but sent by Claude)      ─▶  nowhere (MCP_SENT_PREFIX: the WhatsApp MCP server's marks)
     @lisa                              ─▶  Lisa flow   (LangGraph brain, :8000)
     (untagged)                         ─▶  the chat's current owner-flow, if its window is live
     (his own "fix it"/"skip"/"undo")   ─▶  FIX_REPLY_URL, if configured and no window is live
@@ -38,7 +37,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import hashlib
 import logging
 import os
 import re
@@ -130,31 +128,6 @@ _FIX_ANSWER = re.compile(r"^\s*(fix|skip|undo)\b", re.IGNORECASE)
 
 def is_fix_answer(text: str) -> bool:
     return bool(_FIX_ANSWER.match(text or ""))
-
-
-# Claude's own sends. The WhatsApp MCP server (Lisa flow/app/mcp/sender.py) sends from his account,
-# so WhatsApp echoes each of its messages back as his (fromMe). Before sending it marks the
-# message in this dispatcher's Redis: the hash of its text, until Evolution returns the message's
-# WhatsApp id, which is then marked for a day and the text's mark lifted (two minutes at most, so
-# his own identical words are ignored only while a send is under way). A message of his that
-# carries either mark was written by Claude,
-# not typed by him, and nothing acts on it: no tag, no window continuation (a "sim" would
-# confirm one of Lisa's cards), no fix desk, no transcription. The key format is shared with
-# sender.py; change both together.
-MCP_SENT_PREFIX = "mcp:sent:"
-MCP_PENDING_PREFIX = "mcp:pending:"
-
-
-def mcp_text_hash(text: str) -> str:
-    """The mark of a text: sha256 of the text with its outer whitespace trimmed."""
-    return hashlib.sha256((text or "").strip().encode("utf-8")).hexdigest()
-
-
-def mcp_echo_keys(msg_id: str | None, text: str) -> list[str]:
-    keys = [MCP_SENT_PREFIX + msg_id] if msg_id else []
-    if (text or "").strip():
-        keys.append(MCP_PENDING_PREFIX + mcp_text_hash(text))
-    return keys
 
 
 # ── config ──────────────────────────────────────────────────────────────────
@@ -298,16 +271,6 @@ class OwnerStore:
         # over, memory must not bring it back.
         self._mem[jid] = (url, time.time() + self.ttl)
         await self._redis_call("set", self._key(jid), url, ex=self.ttl)
-
-    async def is_mcp_echo(self, msg_id: str | None, text: str) -> bool:
-        """Was this message sent by the WhatsApp MCP server (see MCP_SENT_PREFIX)? False when
-        Redis cannot answer: the server sends nothing it could not mark first, so the only
-        miss is Redis failing in the seconds between its mark and the echo."""
-        keys = mcp_echo_keys(msg_id, text)
-        if not keys:
-            return False
-        answered, found = await self._redis_call("exists", *keys)
-        return bool(answered and found)
 
     async def get(self, jid: str) -> str | None:
         answered, url = await self._redis_call("get", self._key(jid))
@@ -526,7 +489,6 @@ class Forwarder:
 
 cfg = Config()
 breaker = DrainBreaker(cfg.drain_trigger, cfg.drain_window, cfg.drain_quiet)
-mcp_echoes = {"dropped": 0}  # Claude's sends seen and acted on by nothing, since boot
 app = FastAPI(title="Flow dispatcher", version="1.0.0")
 
 
@@ -569,7 +531,6 @@ async def health() -> dict:
         "drain": breaker.state(),
         "owner_store": app.state.owners.state(),
         "forwards": forwards.state() if forwards else None,
-        "mcp_echo": dict(mcp_echoes),
     }
 
 
@@ -603,14 +564,6 @@ async def webhook(request: Request, background: BackgroundTasks) -> Response:
         return Response(status_code=200)
 
     owners: OwnerStore = app.state.owners
-    # Claude's own send, echoed back as his (see MCP_SENT_PREFIX): nothing acts on it, and it
-    # neither opens nor extends a window. Only his own messages are checked: a contact who
-    # happens to write the same words is routed as always.
-    if from_me and await owners.is_mcp_echo(key.get("id"), text):
-        mcp_echoes["dropped"] += 1
-        log.info('{"route":"mcp_echo","jid":"%s"}', jid)
-        return Response(status_code=200)
-
     # Forwarded already this request, so a message matching two rules is POSTed once.
     forwarded: set[str] = set()
 
