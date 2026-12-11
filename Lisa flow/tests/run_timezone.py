@@ -225,7 +225,8 @@ def test_cards() -> None:
     check("the cancellation question shows both clocks",
           "08:00 AM PT (Pacific)\n13:00 BRT (Brasília)" in gone, gone)
     done = fmt_delete([{"ok": True, "data": {**ev, "had_attendees": False}}], state("en"))
-    check("and so does the cancelled card", "08:00 AM PT (Pacific)\n13:00 BRT (Brasília)" in done, done)
+    check("the cancelled card repeats no clock (the question above showed both)",
+          "PT" not in done and "BRT" not in done and ":" not in done, done)
 
 
 async def test_reason_node() -> None:

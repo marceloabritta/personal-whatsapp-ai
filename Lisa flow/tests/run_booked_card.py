@@ -6,7 +6,8 @@ the guests." plus the event link, worded a little differently from booking to bo
 link shortened (Google's is about 130 characters).
 
 This file holds:
-  1. the card itself, in pt / en / es, with and without guests and invites;
+  1. the card itself, in pt / en / es, with and without guests and invites, and the change and
+     cancellation cards beside it;
   2. the wording varying across events and staying put for one event;
   3. the shortener: a good answer, every way it can fail, and the cache;
   4. the calendar handler shortening the link after a create or update, never before or instead
@@ -28,7 +29,9 @@ import httpx
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.config import Settings  # noqa: E402
-from app.skills.calendar_format import _BOOKED, _CHANGED, fmt_create, fmt_update  # noqa: E402
+from app.skills.calendar_format import (  # noqa: E402
+    _BOOKED, _CANCELLED, _CHANGED, fmt_create, fmt_delete, fmt_update,
+)
 from app.tools.calendar import GoogleCalendarService  # noqa: E402
 from app.tools.shortlink import ShortLinks  # noqa: E402
 
@@ -110,6 +113,47 @@ def test_update_card() -> None:
                & {w for v in _BOOKED.values() for t in v for w in t}))
     openings = {fmt_update(result(event_id=f"ev{i}"), {"session_lang": "en"}) for i in range(40)}
     check("40 changes use every way of saying it", len(openings) == len(_CHANGED["en"]))
+
+
+def test_delete_card() -> None:
+    print("\nthe cancellation card")
+    # On 2026-12-11 Marcelo asked for this card trimmed too: it said "Cancelado:", the title and
+    # the date he had just approved. He asked for "OK, cancelado." and, a paragraph below, that
+    # the guests were emailed, worded differently from one cancellation to the next.
+    gone = {"title": "Marcelo & Marcos", "start": "2026-12-15T10:00:00-03:00",
+            "end": "2026-12-15T11:00:00-03:00", "html_link": None}
+    for lang in ("pt", "en", "es"):
+        card = fmt_delete(result(**gone, had_attendees=True, notified=True), {"session_lang": lang})
+        lines = card.split("\n")
+        check(f"[{lang}] cancelled, a blank, then that the guests were emailed",
+              len(lines) == 3 and lines[1] == ""
+              and (lines[0], lines[2]) in [(v[0], v[1]) for v in _CANCELLED[lang]], repr(card))
+        check(f"[{lang}] no title, no date, no time",
+              "Marcos" not in card and "15" not in card and "10:00" not in card, repr(card))
+        bare = fmt_delete(result(**gone, had_attendees=False), {"session_lang": lang})
+        check(f"[{lang}] no guests: the one line alone",
+              bare in [v[0] for v in _CANCELLED[lang]], repr(bare))
+        quiet = fmt_delete(result(**gone, had_attendees=True, notified=False),
+                           {"session_lang": lang}).split("\n")
+        check(f"[{lang}] guests not told: says so, never that they were",
+              quiet[2:] == [v[2] for v in _CANCELLED[lang] if v[0] == quiet[0]], repr(quiet))
+    check("his own words are one of the ways she says it",
+          ("OK, cancelado.", "Já avisei os convidados por email.") in
+          [v[:2] for v in _CANCELLED["pt"]])
+    check("an older result without `notified` still says the guests were told",
+          fmt_delete([{"ok": True, "data": {"event_id": "x", "had_attendees": True}}],
+                     {"session_lang": "en"}).split("\n")[2] in [v[1] for v in _CANCELLED["en"]])
+    check("each language has the same number of ways",
+          len({len(v) for v in _CANCELLED.values()}) == 1 and len(_CANCELLED["en"]) >= 3)
+    check("no sentence says the event is booked or changed",
+          not ({w for v in _CANCELLED.values() for t in v for w in t}
+               & {w for table in (_BOOKED, _CHANGED) for v in table.values() for t in v for w in t}))
+    openings = {fmt_delete(result(event_id=f"ev{i}"), {"session_lang": "pt"}) for i in range(40)}
+    check("40 cancellations use every way of saying it", len(openings) == len(_CANCELLED["pt"]),
+          str(openings))
+    once = {fmt_delete(result(event_id="same", had_attendees=True, notified=True),
+                       {"session_lang": "es"}) for _ in range(5)}
+    check("one cancellation always reads the same", len(once) == 1)
 
 
 def test_variety() -> None:
@@ -245,6 +289,7 @@ def test_deps() -> None:
 async def main() -> None:
     test_card()
     test_update_card()
+    test_delete_card()
     test_variety()
     await test_shortener()
     await test_handler()

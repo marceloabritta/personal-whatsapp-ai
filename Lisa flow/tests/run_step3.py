@@ -476,7 +476,10 @@ async def graph_checks() -> None:
     await _invoke(graph, _upsert("sim", mid="d2"))
     check("[delete·yes] delete ran, zero model calls",
           cal.n("delete") == 1 and len(stub.calls) == 1)
-    check("[delete·yes] cancellation card rendered", "Cancelled" in evo.sent[-1][1])
+    from app.skills.calendar_format import _CANCELLED
+    check("[delete·yes] cancellation card rendered",
+          evo.sent[-1][1].split("\n")[-1] in [v[0] for t in _CANCELLED.values() for v in t],
+          evo.sent[-1][1])
 
     # 5. confirmation detection — "sim, mas…" is NOT a clean yes → falls back to the model.
     deps, evo, stub, cal, graph = make_toolenv()
