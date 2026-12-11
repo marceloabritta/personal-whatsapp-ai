@@ -6,17 +6,16 @@ A send goes out only after every step below, in this order:
      WhatsApp says is on it; a reply quotes a message of that same chat;
   3. the text: not empty, at most MAX_CHARS;
   4. the record: a row in mcp_log.sends, written BEFORE the send ("sending"); no row, no send.
-Then Evolution sends it and the row says how it ended.
+Then Evolution sends it, the dispatcher is handed it (see Handoff), and the row says how it ended.
 
 What stops a send he did not want is Claude Code's `ask` permission rule on this tool, which
 shows him every send and waits. There is no cap on how many: his choice (2026-12-10).
 
-Lisa does not see these sends as they happen. Evolution posts no webhook for a message it sends
-itself (checked live on 2026-12-11: two sends, no MESSAGES_UPSERT), which is also why her own
-replies never reach the dispatcher. So a text opening with @lisa does not summon her, and nothing
-sent here answers her open windows or the fix desk. It is stored like any message of his, so she
-reads it in the chat's history the next time he tags her. The owner said she may act on these
-sends (2026-12-11); making her do so would need the dispatcher to be handed them."""
+Lisa takes each send as a message he typed. Evolution posts no webhook for a message it sends
+itself (checked live on 2026-12-11), so the server hands every send to the dispatcher, shaped as
+the webhook Evolution posts for his typing. A text opening with @lisa summons her, one in a chat
+where she waits on his answer answers her, and "fix it" in his chat with himself answers the fix
+desk. The owner chose that (2026-12-11): a message that comes from here is one he approved."""
 from __future__ import annotations
 
 import logging
@@ -107,13 +106,59 @@ class SendLog:
         return int(rows[0][0])
 
 
+# --- the handoff ------------------------------------------------------------------------------
+
+def upsert_payload(record: dict, *, text: str, target: str, wa_id: str, instance: str,
+                   push_name: str, now: int) -> dict:
+    """A sent message as the MESSAGES_UPSERT webhook Evolution posts for what he types, built from
+    Evolution's own record of the send (its key, message, contextInfo and time), so the dispatcher
+    and Lisa read it exactly as they read his typing."""
+    data = dict(record or {})
+    key = dict(data.get("key") or {})
+    if not key.get("remoteJid"):
+        key["remoteJid"] = target if "@" in target else f"{target}@s.whatsapp.net"
+    key["fromMe"] = True
+    key["id"] = key.get("id") or wa_id
+    data["key"] = key
+    if not data.get("message"):
+        data["message"] = {"conversation": text}
+    if not data.get("messageTimestamp"):
+        data["messageTimestamp"] = now
+    if not data.get("pushName"):
+        data["pushName"] = push_name
+    return {"event": "messages.upsert", "instance": instance, "data": data,
+            "origin": "whatsapp_mcp"}
+
+
+class Handoff:
+    """Posts a send to the dispatcher's webhook (DISPATCHER_URL), where it is routed like a message
+    he typed. Returns None when the dispatcher took it, else why not."""
+
+    def __init__(self, url: str, *, timeout: float = 5.0) -> None:
+        self.url = url
+        self.timeout = timeout
+
+    async def hand(self, body: dict) -> Optional[str]:
+        import httpx
+
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                resp = await client.post(self.url, json=body)
+        except httpx.HTTPError as exc:
+            return f"the dispatcher could not be reached ({type(exc).__name__})"
+        return None if resp.status_code < 300 else f"the dispatcher answered {resp.status_code}"
+
+
 # --- the sender -------------------------------------------------------------------------------
 
 class Sender:
-    def __init__(self, reader: Reader, *, enabled: bool, log_store: Any, clock=time.time) -> None:
+    def __init__(self, reader: Reader, *, enabled: bool, log_store: Any, handoff: Any = None,
+                 instance: str = "secretaria", clock=time.time) -> None:
         self.reader = reader
         self.enabled = enabled
         self.log = log_store
+        self.handoff = handoff
+        self.instance = instance
         self.clock = clock
 
     async def state(self) -> str:
@@ -126,7 +171,9 @@ class Sender:
             today = f" {n} sent today."
         except Exception:
             today = ""
-        return f"on. Every send waits for the owner's yes in Claude Code.{today}"
+        lisa = ("Lisa gets each send as his own message" if self.handoff is not None
+                else "Lisa is not told of sends (no DISPATCHER_URL)")
+        return f"on. Every send waits for the owner's yes in Claude Code; {lisa}.{today}"
 
     async def _refuse(self, rule: str, message: str, *, chat: Optional[str], text: str,
                       client: Optional[str]) -> SendRefused:
@@ -228,16 +275,38 @@ class Sender:
             raise SendRefused("no_record", "The send could not be recorded, so nothing was "
                                            "sent.") from None
 
-        wa_id = await self.reader.evo.send_text(target, body, quoted=quoted)
-        if wa_id is None:
+        record = await self.reader.evo.send_text_record(target, body, quoted=quoted)
+        if record is None:
             await self._finish(row, "failed", rule="evolution")
             raise SendRefused("send_failed", "Evolution did not send it (see status). It may be "
                               "safe to try again; nothing went out as far as Evolution says.")
-        await self._finish(row, "sent", wa_id=wa_id)
+        wa_id = (record.get("key") or {}).get("id") or ""
+        not_told = await self._hand_to_lisa(record, body=body, target=target, wa_id=wa_id)
+        await self._finish(row, "sent", wa_id=wa_id,
+                           rule=f"not_handed: {not_told}"[:200] if not_told else None)
         when = fmt_ts(int(self.clock()), self.reader.tz)
         what = f"message {wa_id}" if wa_id else "WhatsApp returned no id"
+        lisa = (f" Lisa was not told: {not_told}." if not_told
+                else " Lisa got it as his, as if he had typed it.")
         return (f"Sent to {label} at {when} ({what}). It went out as {self.reader.owner}'s own "
-                f"message.")
+                f"message.{lisa}")
+
+    async def _hand_to_lisa(self, record: dict, *, body: str, target: str,
+                            wa_id: str) -> Optional[str]:
+        """None once the dispatcher has the send; otherwise why Lisa was not told. The message
+        has gone out either way."""
+        if self.handoff is None:
+            return "this server has no DISPATCHER_URL"
+        if not wa_id:
+            return "WhatsApp returned no id for it"
+        payload = upsert_payload(record, text=body, target=target, wa_id=wa_id,
+                                 instance=self.instance, push_name=self.reader.owner,
+                                 now=int(self.clock()))
+        try:
+            return await self.handoff.hand(payload)
+        except Exception as exc:
+            log.warning("handoff failed: %s", exc)
+            return f"the handoff failed ({type(exc).__name__})"
 
     async def _finish(self, row: int, outcome: str, **kw) -> None:
         try:

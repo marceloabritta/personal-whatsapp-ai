@@ -255,10 +255,14 @@ services:
       OWNER_TIMEZONE: America/Sao_Paulo
       MCP_DATABASE_URL: postgresql://whatsapp_mcp:${WHATSAPP_MCP_DB_PASSWORD}@postgres:5432/evolution
       # send_message: one text from his account, after his yes in Claude Code (an `ask`
-      # permission rule on his Mac). No cap on how many, his choice. Lisa does not see a send as
-      # it happens (Evolution posts no webhook for its own sends). "false" refuses every send and
+      # permission rule on his Mac). No cap on how many, his choice. "false" refuses every send and
       # leaves reading as it is.
       MCP_SEND_ENABLED: "true"
+      # Each send is handed to the dispatcher shaped as the webhook for his typing, so Lisa takes
+      # it as his: @lisa summons her, and in her open window it answers her. Evolution posts no
+      # webhook for messages it sends itself, so without this she would never see them. Unset =
+      # she is not told.
+      DISPATCHER_URL: http://dispatcher:8090/webhook
     networks:
       - evolution-net
 

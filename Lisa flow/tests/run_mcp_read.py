@@ -249,7 +249,8 @@ async def server_checks() -> None:
         check("the schema's limits are enforced", res.isError)
         res = await init.call_tool("status", {})
         check("status says whether sending is on", "Sending: on. Every send waits for the "
-              "owner's yes in Claude Code. 0 sent today." in res.content[0].text,
+              "owner's yes in Claude Code; Lisa gets each send as his own message. 0 sent today."
+              in res.content[0].text,
               res.content[0].text.splitlines()[-1])
         res = await init.call_tool("search_messages", {"terms": ["kestrel"], "kinds": ["document"]})
         check("search with optional filters", not res.isError and "Kestrel" in res.content[0].text)
