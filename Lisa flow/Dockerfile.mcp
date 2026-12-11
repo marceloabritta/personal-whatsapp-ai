@@ -1,0 +1,18 @@
+FROM python:3.12-slim
+
+# The WhatsApp MCP server (app/mcp/): Lisa's code, its own image, so the MCP SDK never enters hers.
+# Nothing listens here. Each Claude session runs its own copy over SSH:
+#     docker exec -i whatsapp_mcp python -m app.mcp
+# and the container only stays up for that (compose gives it `init: true`, so a stop is prompt).
+
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+
+COPY requirements.txt requirements-mcp.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-mcp.txt
+
+COPY app ./app
+
+# Sessions run as nobody: they read the index and call Evolution, and need nothing else.
+USER 65534:65534
+CMD ["sleep", "infinity"]

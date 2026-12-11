@@ -418,6 +418,18 @@ class FakeHistoryStore:
         h = self.by_id.get(msg_id)
         return dict(h) if h else None
 
+    async def chat_summaries(self, keys):
+        await self._tick("chat_summaries", keys=list(keys))
+        known = {c[0] for c in CHATS.values()}
+        return {k: self._chat(k) for k in keys if k in known}
+
+    async def people(self):
+        """The one-to-one chats' people, shaped like PgHistoryStore.people()."""
+        await self._tick("people")
+        return [{"jid": key, "canonical": key, "name": name, "contact_name": None,
+                 "push_name": (name or "").split(" ")[0] or None, "chat_name": name}
+                for key, name, kind in CHATS.values() if kind == "contact"]
+
     async def coverage(self):
         voice = [h for h in self.msgs if h["kind"] == "voice"]
         return {"first_ts": self.msgs[0]["ts"], "last_ts": self.msgs[-1]["ts"],

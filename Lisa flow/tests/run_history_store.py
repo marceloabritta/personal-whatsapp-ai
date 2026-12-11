@@ -646,7 +646,8 @@ async def p2_index(pg: PG) -> None:
           and cov["n_messages"] == 0)
     check("…every method", await ghost.list_chats(name="a") == [] and await ghost.get_message("A1") is None
           and (await ghost.read_chat(chat=ANA))["messages"] == []
-          and await ghost.topics_together(topics=[["a"], ["b"]]) == [])
+          and await ghost.topics_together(topics=[["a"], ["b"]]) == []
+          and await ghost.people() == [] and await ghost.chat_summaries([ANA]) == {})
     await ghost.aclose()
     await conn.close()
 
@@ -777,6 +778,18 @@ async def p3_store(store, conn) -> None:
     s = (await L(name="ana"))[0]
     check("a chat summary has every field", set(s) >= {"chat", "name", "kind", "phone", "n_messages",
                                                         "first_ts", "last_ts"} and s["n_messages"] > 5)
+
+    # What the WhatsApp MCP server (app/mcp/) reads beside the tools above.
+    sums = await store.chat_summaries([ANA, GROUP2, "5511000000000@s.whatsapp.net"])
+    check("chat_summaries: by key, unknown keys left out", set(sums) == {ANA, GROUP2}
+          and sums[ANA] == s, str(sorted(sums)))
+    check("chat_summaries: none asked, none given", await store.chat_summaries([]) == {})
+    people = await store.people()
+    by_jid = {p["jid"]: p for p in people}
+    check("people: every jid with its chat and names", ANA_LID in by_jid
+          and by_jid[ANA_LID]["canonical"] == ANA
+          and set(by_jid[ANA_LID]) == {"jid", "canonical", "name", "contact_name", "push_name",
+                                       "chat_name"}, str(by_jid.get(ANA_LID)))
 
     R = store.read_chat
     rc = await R(chat=ANA, limit=200)
