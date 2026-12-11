@@ -108,14 +108,17 @@ Off by default. Turn it on with `BUSY_CHECK_ENABLED=true` on the flow.
 
 The `whatsapp_mcp` container gives the Claude sessions on the owner's Mac his chats, contacts and
 groups as MCP tools: `list_chats`, `read_chat`, `search_messages`, `get_message`, `find_contact`,
-`list_groups`, `group_info` and `status`. Nothing listens on a port. Each session starts its own
+`list_groups`, `group_info`, `status`, `open_file`, `transcribe_voice_note` and `send_message`. Nothing listens on a port. Each session starts its own
 server over SSH and talks to it on stdin/stdout:
 
     claude mcp add --scope user whatsapp -- /usr/bin/ssh -T -o BatchMode=yes secretaria-droplet docker exec -i whatsapp_mcp python -m app.mcp
 
 It reads the history index (`lisa_search`) through its own read-only database login
-(`whatsapp_mcp`), and contacts, groups and the newest messages from Evolution. It holds no model,
-Google or transcription keys. The code is in `Lisa flow/app/mcp/`; `python -m app.mcp --fake` runs it
+(`whatsapp_mcp`), and contacts, groups and the newest messages from Evolution. `open_file` reads a
+file from a chat (images, PDFs, Word, Excel, PowerPoint, text) while WhatsApp still serves it, about
+17 days. `transcribe_voice_note` uses Lisa's transcription service and her transcript table
+(`lisa_log.transcripts`), so a note is paid for once and search and Lisa see the transcript;
+paid ones are capped per day (`MCP_TRANSCRIBE_DAILY_CAP`). It holds no model or Google keys. The code is in `Lisa flow/app/mcp/`; `python -m app.mcp --fake` runs it
 over invented data, and `tests/run_mcp_read.py` and `tests/run_mcp_send.py` check it.
 
 `send_message` sends one text from the owner's own account. Claude Code asks him before every send

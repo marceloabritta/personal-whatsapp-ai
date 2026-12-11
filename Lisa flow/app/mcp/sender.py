@@ -45,8 +45,9 @@ class SendRefused(ReadError):
 # --- the record -------------------------------------------------------------------------------
 
 class SendLog:
-    """mcp_log.sends: one row per attempt. The role whatsapp_mcp owns the schema; nothing else
-    writes here. A connection per call: sends are rare, and the reads keep their own pool."""
+    """The server's record, in the schema the role whatsapp_mcp owns (nothing else writes there):
+    mcp_log.sends, one row per send attempt, and mcp_log.transcriptions, one per paid
+    transcription. A connection per call: both are rare, and the reads keep their own pool."""
 
     def __init__(self, dsn: str, *, schema: str = "mcp_log", tz: str = "America/Sao_Paulo") -> None:
         self.dsn = dsn
@@ -77,6 +78,14 @@ class SendLog:
                 outcome        text NOT NULL,  -- sending | sent | failed | refused
                 rule           text,           -- refused: the rule; failed: what failed
                 client         text            -- which app asked (from the MCP handshake)
+            );
+            CREATE TABLE IF NOT EXISTS {s}.transcriptions (
+                id       bigserial PRIMARY KEY,
+                ts       timestamptz NOT NULL DEFAULT now(),
+                msg_id   text NOT NULL,
+                seconds  integer,
+                outcome  text NOT NULL,  -- done | empty | expired | failed
+                client   text
             )""")
         self.ready = True
 
@@ -97,6 +106,18 @@ class SendLog:
                       client: Optional[str]) -> None:
         await self._exec(f"INSERT INTO {self.schema}.sends (chat, text, outcome, rule, client) "
                          f"VALUES (%s, %s, 'refused', %s, %s)", (chat, text or "", rule, client))
+
+    async def transcription(self, *, msg_id: str, seconds: int, outcome: str,
+                            client: Optional[str]) -> None:
+        await self._exec(f"INSERT INTO {self.schema}.transcriptions (msg_id, seconds, outcome, "
+                         f"client) VALUES (%s, %s, %s, %s)", (msg_id, seconds, outcome, client))
+
+    async def transcribed_today(self) -> int:
+        rows = await self._exec(
+            f"SELECT count(*) FROM {self.schema}.transcriptions WHERE outcome = 'done' "
+            f"AND ts >= (date_trunc('day', now() AT TIME ZONE %s) AT TIME ZONE %s)",
+            (self.tz, self.tz), fetch=True)
+        return int(rows[0][0])
 
     async def sent_today(self) -> int:
         rows = await self._exec(

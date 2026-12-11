@@ -430,7 +430,7 @@ class Reader:
 
     # --- state ----------------------------------------------------------------------------------
 
-    async def status(self, *, sending: str) -> str:
+    async def status(self, *, sending: str, files: Optional[str] = None) -> str:
         state = await self.evo.connection_state() if self.evo is not None else None
         cov = await self.store.coverage() or {}
         lines = []
@@ -455,5 +455,7 @@ class Reader:
                              f"{int(cov['voice_total']):,} transcribed.")
         else:
             lines.append("Index: not readable right now.")
+        if files:
+            lines.append(f"Files and voice notes: {files}")
         lines.append(f"Sending: {sending}")
         return "\n".join(lines)
