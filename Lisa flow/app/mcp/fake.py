@@ -126,6 +126,7 @@ class FakeSendLog:
         self.ready = ready
         self.down = down
         self.rows: list[dict] = []
+        self.transcriptions: list[dict] = []
 
     def _gate(self) -> None:
         if self.down:
@@ -151,6 +152,15 @@ class FakeSendLog:
         self._gate()
         return sum(1 for r in self.rows if r["outcome"] == "sent")
 
+    async def transcription(self, *, msg_id, seconds, outcome, client) -> None:
+        self._gate()
+        self.transcriptions.append({"msg_id": msg_id, "seconds": seconds, "outcome": outcome,
+                                    "client": client})
+
+    async def transcribed_today(self) -> int:
+        self._gate()
+        return sum(1 for t in self.transcriptions if t["outcome"] == "done")
+
 
 _DEFAULT = object()
 
@@ -172,3 +182,44 @@ async def open_fake(owner_name: str = "Marcelo", *, send_enabled: bool = True,
                     log_store=send_log if send_log is not None else FakeSendLog(),
                     handoff=FakeHandoff() if handoff is _DEFAULT else handoff)
     return reader, sender, []
+
+
+async def open_fake_media(owner_name: str = "Marcelo", *, transcribe_ready: bool = True,
+                          why_not: str = "", daily_cap: int = 60, files: Optional[dict] = None,
+                          **kwargs):
+    """(reader, sender, closers, media): open_fake plus open_file and transcribe_voice_note over
+    the invented files and voice notes (history/fake.py's FakeHistoryMedia, `files` added)."""
+    from ..history.fake import FakeHistoryMedia
+    from .media import MediaTools
+
+    reader, sender, closers = await open_fake(owner_name, **kwargs)
+    media = FakeHistoryMedia(reader.store)
+    if files:
+        media = _ExtraFiles(media, files)
+    tools = MediaTools(reader, media, record=sender.log, transcribe_ready=transcribe_ready,
+                       why_not=why_not, daily_cap=daily_cap)
+    return reader, sender, closers, tools
+
+
+class _ExtraFiles:
+    """FakeHistoryMedia with more files: {msg_id: (mimetype, bytes, file_name)}."""
+
+    def __init__(self, inner, files: dict) -> None:
+        self.inner = inner
+        self.files = files
+        self.calls = inner.calls
+
+    async def fetch(self, msg_id: str, *, max_bytes: int = 15_000_000) -> dict:
+        import base64
+
+        if msg_id in self.files:
+            mimetype, data, name = self.files[msg_id]
+            self.calls.append(("fetch", msg_id))
+            if len(data) > max_bytes:
+                return {"ok": False, "error": "too_large", "mimetype": mimetype, "file_name": name}
+            return {"ok": True, "error": None, "mimetype": mimetype, "file_name": name,
+                    "base64": base64.b64encode(data).decode()}
+        return await self.inner.fetch(msg_id, max_bytes=max_bytes)
+
+    async def transcribe(self, msg_id: str) -> dict:
+        return await self.inner.transcribe(msg_id)
