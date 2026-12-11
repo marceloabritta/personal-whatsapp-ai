@@ -8,7 +8,8 @@
     text, CSV, JSON, HTML  as it is
 
 Everything here is pure and works on bytes: no network, no database. What comes out is capped, so
-one file never floods the session's context: TEXT_CHARS of text, MAX_IMAGES pictures."""
+one file never floods the session's context: TEXT_CHARS of text, MAX_IMAGES pictures. A longer
+PDF is read in page ranges (`pages`); any other long text in parts of TEXT_CHARS (`part`)."""
 from __future__ import annotations
 
 import io
@@ -78,32 +79,40 @@ def parse_pages(spec: Optional[str], n: int) -> tuple[int, int]:
     return a, min(b, n)
 
 
-def read_file(raw: bytes, mimetype: str, name: str, *, pages: Optional[str] = None) -> FileView:
+def read_file(raw: bytes, mimetype: str, name: str, *, pages: Optional[str] = None,
+              part: Optional[int] = None) -> FileView:
     mt = kind_of(mimetype, name)
     if mt in _IMAGE_TYPES or mt.startswith("image/"):
         return FileView(images=[fit_image(raw, mt)])
     if mt == "application/pdf":
         return _pdf(raw, pages)
     if mt.endswith("wordprocessingml.document"):
-        return _capped(_docx(raw))
+        return _capped(_docx(raw), part)
     if mt.endswith("spreadsheetml.sheet"):
-        return _capped(_xlsx(raw))
+        return _capped(_xlsx(raw), part)
     if mt.endswith("presentationml.presentation"):
-        return _capped(_pptx(raw))
+        return _capped(_pptx(raw), part)
     if mt in _TEXT_TYPES or mt.startswith("text/"):
-        return _capped(raw.decode("utf-8", errors="replace"))
+        return _capped(raw.decode("utf-8", errors="replace"), part)
     raise Unreadable(f"{name} is {mt or 'of an unknown type'}, which cannot be read here.")
 
 
-def _capped(text: str, notes: Optional[list] = None) -> FileView:
+def _capped(text: str, part: Optional[int] = None) -> FileView:
+    """The text, or its `part`-th slice of TEXT_CHARS when it is longer than that."""
     text = (text or "").strip()
-    notes = list(notes or [])
-    if len(text) > TEXT_CHARS:
-        notes.append(f"cut to the first {TEXT_CHARS:,} of {len(text):,} characters")
-        text = text[:TEXT_CHARS] + " …"
     if not text:
-        notes.append("it holds no text")
-    return FileView(text=text, notes=notes)
+        return FileView(notes=["it holds no text"])
+    n = -(-len(text) // TEXT_CHARS)
+    p = int(part or 1)
+    if p < 1 or p > n:
+        raise Unreadable(f"part: the text has {n} part{'s' if n != 1 else ''} of "
+                         f"{TEXT_CHARS:,} characters")
+    if n == 1:
+        return FileView(text=text)
+    notes = [f"part {p} of {n} ({len(text):,} characters in all)"]
+    if p < n:
+        notes.append(f"read on with part={p + 1}")
+    return FileView(text=text[(p - 1) * TEXT_CHARS:p * TEXT_CHARS], notes=notes)
 
 
 # --- images -----------------------------------------------------------------------------------

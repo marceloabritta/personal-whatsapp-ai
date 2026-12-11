@@ -177,6 +177,19 @@ def files_checks() -> None:
 
     v = F.read_file(docx(["Contrato de prestação", "Cláusula 1: prazo de 12 meses"]), DOCX, "c.docx")
     check("Word: its paragraphs", v.text == "Contrato de prestação\nCláusula 1: prazo de 12 meses")
+    old = F.TEXT_CHARS
+    F.TEXT_CHARS = 40
+    long_doc = docx([f"Paragrafo numero {i:02d} do contrato" for i in range(1, 5)])
+    v1 = F.read_file(long_doc, DOCX, "longo.docx")
+    v3 = F.read_file(long_doc, DOCX, "longo.docx", part=4)
+    msg = unreadable(lambda: F.read_file(long_doc, DOCX, "longo.docx", part=9))
+    F.TEXT_CHARS = old
+    check("a long Word file: part 1, said so, and how to read on",
+          v1.notes == ["part 1 of 4 (127 characters in all)", "read on with part=2"]
+          and v1.text.startswith("Paragrafo numero 01"), str(v1.notes))
+    check("... its last part, with nothing more to read", v3.notes == ["part 4 of 4 (127 characters in all)"],
+          str(v3.notes))
+    check("... and a part past the end is refused", "the text has 4 parts" in msg, msg)
     v = F.read_file(docx(["Pelo nome"]), "application/octet-stream", "c.docx")
     check("a document WhatsApp calls octet-stream is read by its name", v.text == "Pelo nome")
     v = F.read_file(xlsx(), XLSX, "churrasco.xlsx")
@@ -258,7 +271,7 @@ async def media_checks() -> None:
     r, s, _, m = await open_fake_media(transcribe_ready=False, why_not="it has no ASSEMBLYAI_API_KEY")
     msg = await refused(m.transcribe_voice_note(msg_id="3EB0BRU00005"))
     check("not ready: refused with the reason", msg.endswith("it has no ASSEMBLYAI_API_KEY."), msg)
-    check("... status says so", "cannot be transcribed here (it has no ASSEMBLYAI_API_KEY)" in await m.state())
+    check("... status says so", "cannot be transcribed here: it has no ASSEMBLYAI_API_KEY." in await m.state())
     check("... and a done one still answers", "Already transcribed" in
           await m.transcribe_voice_note(msg_id="3EB0DIE00004"))
 
@@ -301,6 +314,8 @@ async def mcp_checks() -> None:
         check("open_file is read-only; transcription is not (it pays and saves)",
               tools["open_file"].annotations.readOnlyHint
               and not tools["transcribe_voice_note"].annotations.readOnlyHint)
+        check("open_file takes the id, a PDF page range and a part",
+              set(tools["open_file"].inputSchema["properties"]) == {"msg_id", "pages", "part"})
         check("transcribe_voice_note asks only for the id",
               set(tools["transcribe_voice_note"].inputSchema["properties"]) == {"msg_id"})
         res = await s.call_tool("open_file", {"msg_id": "3EB0NEW00777"})

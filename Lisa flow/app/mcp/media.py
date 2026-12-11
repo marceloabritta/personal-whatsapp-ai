@@ -72,7 +72,8 @@ class MediaTools:
 
     # --- open_file --------------------------------------------------------------------------
 
-    async def open_file(self, *, msg_id: str, pages: Optional[str] = None) -> list[tuple]:
+    async def open_file(self, *, msg_id: str, pages: Optional[str] = None,
+                        part: Optional[int] = None) -> list[tuple]:
         """[("text", str), ("image", base64, mimetype), …]: the message line and what the file
         says, then its pictures."""
         mid = (msg_id or "").strip()[:100]
@@ -98,7 +99,7 @@ class MediaTools:
         mimetype = (res.get("mimetype") or (h or {}).get("mimetype") or "").split(";")[0].strip()
         name = res.get("file_name") or (h or {}).get("file_name") or "unnamed"
         try:
-            view = read_file(raw, mimetype, name, pages=pages)
+            view = read_file(raw, mimetype, name, pages=pages, part=part)
         except Unreadable as e:
             raise ReadError(f"{mid}: {e}.") from None
         return self._render(h, mid, name, mimetype, len(raw), view)
@@ -177,7 +178,7 @@ class MediaTools:
     async def state(self) -> str:
         files = "open_file reads images, PDFs, Word, Excel, PowerPoint and text files"
         if not self.transcribe_ready:
-            return f"{files}; voice notes cannot be transcribed here ({self.why_not})."
+            return f"{files}; voice notes cannot be transcribed here: {self.why_not}."
         today = ""
         if self.record is not None:
             try:
