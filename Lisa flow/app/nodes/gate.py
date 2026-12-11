@@ -19,7 +19,7 @@ from ..trace import Trace
 
 
 def gate_node(state: MessageState, *, sessions, roster=None, settings=None,
-              trace: Trace) -> dict:
+              trace: Trace, bookings=None) -> dict:
     tid = state["trace_id"]
     jid = state["remote_jid"]
 
@@ -70,6 +70,16 @@ def gate_node(state: MessageState, *, sessions, roster=None, settings=None,
         loop_id = state.get("loop_id")
         trace.code(tid, node="gate", loop_id=loop_id, decision="run", trigger="window")
         return {"decision": "run", "trigger": "window", "loop_id": loop_id,
+                "loop_opened": False}
+
+    # A booking waiting on an answer in this chat (skills/booking.py) keeps listening long after the
+    # window: the answer to the times she offered may come the next day. The booking gate, after
+    # `context`, decides whether the message is about the booking at all; nothing else here changes.
+    if (bookings is not None and settings is not None and settings.booking_enabled
+            and bookings.open_for(state.get("chat_key"), state.get("alt_key"))):
+        loop_id = state.get("loop_id")
+        trace.code(tid, node="gate", loop_id=loop_id, decision="run", trigger="booking")
+        return {"decision": "run", "trigger": "booking", "loop_id": loop_id,
                 "loop_opened": False}
 
     # A message arriving after the window lapsed is dropped here. Carry the STALE loop_id the

@@ -33,6 +33,11 @@ MEETING_MINUTES = "meeting_minutes"
 VIDEO_CALL = "video_call"
 NOTIFY_GUESTS = "notify_guests"
 SETTINGS_KEYS = (MEETING_MINUTES, VIDEO_CALL, NOTIFY_GUESTS)
+# His booking notes: how he likes meetings arranged, in his own words ("nunca antes das 10h",
+# "sexta à tarde livre"), read by the booking skill when it chooses times. Free text on purpose:
+# the preferences that make a time good are too many to give each a field. Set with its own verb.
+BOOKING_NOTES = "booking_notes"
+MAX_NOTES = 600
 
 # A place is one row per name, keyed by its folded name so "Casa" and "casa" are the same place.
 PLACE_PREFIX = "place:"
@@ -83,6 +88,10 @@ class Presets:
         value = self._rows.get(NOTIFY_GUESTS)
         return value if isinstance(value, bool) else True
 
+    def booking_notes(self) -> Optional[str]:
+        value = self._rows.get(BOOKING_NOTES)
+        return value.strip() if isinstance(value, str) and value.strip() else None
+
     def is_set(self, key: str) -> bool:
         """Has the owner set this preset himself (as opposed to it reading as the default)?"""
         return key in self._rows
@@ -109,6 +118,7 @@ class Presets:
             VIDEO_CALL: self.video_call(),
             NOTIFY_GUESTS: self.notify_guests(),
             "places": self.places(),
+            BOOKING_NOTES: self.booking_notes(),
             "set": [k for k in SETTINGS_KEYS if k in self._rows],
         }
 
@@ -162,6 +172,20 @@ class Presets:
                 await self.store.upsert(key, value)
             self._rows[key] = value
         return self.snapshot()
+
+    async def set_booking_notes(self, text: str | None) -> tuple[Optional[str], Optional[str]]:
+        """(notes now, notes before). Empty text clears them."""
+        before = self.booking_notes()
+        text = " ".join((text or "").split())[:MAX_NOTES]
+        if text:
+            if self.store is not None:
+                await self.store.upsert(BOOKING_NOTES, text)
+            self._rows[BOOKING_NOTES] = text
+        else:
+            if self.store is not None:
+                await self.store.remove(BOOKING_NOTES)
+            self._rows.pop(BOOKING_NOTES, None)
+        return self.booking_notes(), before
 
     async def save_place(self, name: str, address: str) -> tuple[dict, Optional[dict]]:
         """(place, the place it replaced or None). Saving an existing name replaces its address

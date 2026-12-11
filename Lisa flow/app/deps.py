@@ -51,6 +51,8 @@ class Deps:
     presets: Any = None
     # History search (app/history/runtime.py). None = HISTORY_ENABLED is off.
     history: Any = None
+    # Bookings she is arranging (app/booking/store.py). None = BOOKING_ENABLED is off.
+    bookings: Any = None
 
 
 def build_deps(settings: Settings | None = None) -> Deps:
@@ -122,6 +124,21 @@ def build_deps(settings: Settings | None = None) -> Deps:
         if cal is not None:
             cal.presets = presets
 
+    # Bookings: in memory here, the durable tier and the sweeper attached in the lifespan. The
+    # booking handler reads and writes his calendar through the calendar's own handler.
+    bookings = None
+    if settings.booking_enabled:
+        from .booking.hold import DispatcherHold
+        from .booking.store import Bookings
+
+        bookings = Bookings(settings, hold=DispatcherHold(settings.dispatcher_url,
+                                                          settings.lisa_forward_url))
+        btool = tools.get("booking")
+        if btool is not None:
+            btool.calendar = tools.get("calendar")
+            btool.bookings = bookings
+            btool.presets = presets
+
     # The reasoner builds its default (calendar) schema itself; the reason node passes the
     # routed skill's per-call schema each turn. No merged schema, no MCP tools in v1.
     return Deps(
@@ -143,4 +160,5 @@ def build_deps(settings: Settings | None = None) -> Deps:
         caps=caps,
         presets=presets,
         history=build_history_runtime(settings, evolution, transcription),
+        bookings=bookings,
     )

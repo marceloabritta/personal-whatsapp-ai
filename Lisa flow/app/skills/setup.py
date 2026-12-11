@@ -22,7 +22,9 @@ from ..roster import (
     BOTH, EXCEPTIONS, INBOUND, OUTBOUND, is_exception, normalize_direction, normalize_scope,
     scope_for_kind,
 )
-from ..tools.setup import DESCRIBE, GUIDANCE, PRESETS_GUIDANCE, RosterService
+from ..tools.setup import (
+    BOOKING_NOTES_GUIDANCE, DESCRIBE, GUIDANCE, PRESETS_GUIDANCE, RosterService,
+)
 from ..tools.setup_schemas import SETUP_TASK_SCHEMAS
 from .base import Skill
 from .confirm import FlagConfirm
@@ -30,9 +32,9 @@ from .render import LLMReadback, Programmatic
 from .setup_format import (
     label_of, scope_label, target_key,
     compose_enroll, compose_remove, compose_remove_place, compose_save_place,
-    compose_set_presets, compose_update, resolve_target,
+    compose_set_booking_notes, compose_set_presets, compose_update, resolve_target,
     fmt_enroll, fmt_failure, fmt_help, fmt_list, fmt_menu, fmt_remove, fmt_remove_place,
-    fmt_save_place, fmt_set_presets, fmt_update,
+    fmt_save_place, fmt_set_booking_notes, fmt_set_presets, fmt_update,
 )
 
 # Explicit configuration words only. Deliberately narrow: "transcreve esse áudio" is a
@@ -97,6 +99,7 @@ _WRITE_VERBS = {"enroll", "update", "remove"}
 # The presets' writes name no chat, so the chat-resolution half of the gate does not apply to
 # them — only the self-chat half does, and that one runs for every verb.
 _PRESET_WRITES = {"set_presets", "save_place", "remove_place"}
+_NOTES_WRITES = {"set_booking_notes"}
 
 
 def setup_resolve_gate(verb: str, inputs: dict, state: dict):
@@ -256,16 +259,17 @@ SETUP = Skill(
     describe=DESCRIBE,
     guidance=GUIDANCE,
     verbs=["menu", "help", "list", "resolve", "enroll", "update", "remove",
-           "set_presets", "save_place", "remove_place"],
+           "set_presets", "save_place", "remove_place", "set_booking_notes"],
     schemas=SETUP_TASK_SCHEMAS,
     handler_cls=RosterService,
     # Every write waits for the owner's go-ahead, and the question he answers is composed in
     # code — so the sentence approved and the row written are the same thing.
     confirm=FlagConfirm(
-        _WRITE_VERBS | _PRESET_WRITES,
+        _WRITE_VERBS | _PRESET_WRITES | _NOTES_WRITES,
         compose_map={"enroll": compose_enroll, "update": compose_update,
                      "remove": compose_remove, "set_presets": compose_set_presets,
-                     "save_place": compose_save_place, "remove_place": compose_remove_place},
+                     "save_place": compose_save_place, "remove_place": compose_remove_place,
+                     "set_booking_notes": compose_set_booking_notes},
         precheck=setup_no_effect_check,
     ),
     # Everything renders programmatically except `resolve`: "which of these two groups?" is
@@ -280,6 +284,7 @@ SETUP = Skill(
         "set_presets": Programmatic(fmt_set_presets, on_failure=fmt_failure),
         "save_place": Programmatic(fmt_save_place, on_failure=fmt_failure),
         "remove_place": Programmatic(fmt_remove_place, on_failure=fmt_failure),
+        "set_booking_notes": Programmatic(fmt_set_booking_notes, on_failure=fmt_failure),
         "resolve": LLMReadback(),
     },
     matcher=setup_matcher,
@@ -294,8 +299,10 @@ SETUP = Skill(
     holds_loop=True,
     # The presets exist only when they are switched on: off, their verbs leave the schema and
     # their section leaves the prompt, so the build is the pre-feature one.
-    gated_verbs={v: "presets_enabled" for v in _PRESET_WRITES},
-    gated_guidance=[("presets_enabled", PRESETS_GUIDANCE)],
+    gated_verbs={**{v: "presets_enabled" for v in _PRESET_WRITES},
+                 **{v: "booking_notes_on" for v in _NOTES_WRITES}},
+    gated_guidance=[("presets_enabled", PRESETS_GUIDANCE),
+                    ("booking_notes_on", BOOKING_NOTES_GUIDANCE)],
     # Local, short, no live-web hops — the fast lane, same as calendar.
     model="claude-sonnet-5",
     effort="medium",

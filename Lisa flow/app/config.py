@@ -149,6 +149,30 @@ class Settings(BaseSettings):
     free_day_from_hour: int = 8
     free_day_until_hour: int = 20
 
+    # Booking for him (app/booking/, skills/booking.py). "@lisa find a time for me and Felipe" in
+    # the chat with that person: she reads his calendar, chooses three times, offers them there,
+    # waits days for the answer, and books it. Ships OFF: with it off the skill cannot be routed
+    # to, nothing about it reaches a prompt or a schema, and no chat is held.
+    booking_enabled: bool = False
+    # His tag is his permission: a time she offered (or checked and found free) is booked without
+    # his card when the other person picks it. Off, every booking waits for his yes on a card.
+    booking_delegated: bool = True
+    # How long she waits for the answer: this many hours from her first offer, or until the last
+    # time she offered has started, whichever comes first.
+    booking_window_hours: int = 72
+    # The days she reads when nobody names a range, and the most she may read at once. A time
+    # outside what she read is never booked without his yes.
+    booking_look_days: int = 7
+    booking_look_max_days: int = 14
+    # The cheap model that reads each message while a booking waits and says whether it is about
+    # the booking. Only a clear yes wakes her; everything else is silence with no model call.
+    booking_gate_model: str = "claude-haiku-5-5"
+    # How often expired bookings are closed (and he is told), and the dispatcher's holds asserted.
+    booking_sweep_seconds: int = 300
+    # Where the dispatcher listens (POST /hold) and the address it forwards this flow's chats to.
+    dispatcher_url: str = "http://dispatcher:8090"
+    lisa_forward_url: str = "http://lisa:8000/webhook"
+
     # Contact memory — the address book (app/directory.py + app/tools/people.py).
     # Ships OFF, the way MEDIA_ENABLED and AUTO_TRANSCRIBE_ENABLED did.
     contacts_enabled: bool = False
@@ -262,8 +286,15 @@ class Settings(BaseSettings):
         flushed the loop's last events. The LONGEST window counts: a loop waiting on an answer
         (or a setup loop) is still open long after the conversational TTL, and grading it then
         would score a session that has not ended."""
+        # Not the booking wait: a loop with an open booking is held back from review until the
+        # booking closes (review/store.py), so days of waiting do not delay every other review.
         longest = max(self.loop_ttl_seconds, self.await_window_seconds, self.setup_window_seconds)
         return float(longest + self.review_settle_seconds)
+
+    @property
+    def booking_notes_on(self) -> bool:
+        """His booking notes are a preset that only the booking skill reads."""
+        return bool(self.presets_enabled and self.booking_enabled)
 
     @property
     def owner_key(self) -> str:

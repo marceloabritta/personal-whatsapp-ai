@@ -734,6 +734,10 @@ class GoogleCalendarService:
                 body["location"] = inp["location"]
         if provided(inp, "attendees"):
             body["attendees"] = [{"email": e} for e in inp["attendees"]]
+        # A few lines on what the meeting is about. Only the booking skill sends one (the
+        # calendar's own schema sits at the 24-optional cap). The guests see it on their invite.
+        if provided(inp, "description"):
+            body["description"] = inp["description"]
         return body, conference
 
     @staticmethod

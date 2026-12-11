@@ -182,6 +182,8 @@ async def act_node(
         # No model ran: an earlier activation had read this message. Marked so the review does
         # not grade it as a silence she chose (review/store.py).
         nothing_new=state.get("nothing_new") or None,
+        # While a booking waits: what the gate made of this message ({verdict, why}).
+        booking_gate=state.get("booking_heard") or None,
         # Only on a turn a history search asked to send files on, so every other record is as it was.
         **({"files_asked": len(asked_files), "files_sent": files_sent} if asked_files else {}),
     )

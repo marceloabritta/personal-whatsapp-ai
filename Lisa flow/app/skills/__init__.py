@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from .base import Skill, count_optionals, count_unions
+from .booking import BOOKING
 from .calendar import CALENDAR
 from .confirm import ConfirmPolicy
 from .contacts import CONTACTS
@@ -27,6 +28,9 @@ from .web import WEB
 # as often as the calendar.
 SKILLS: dict[str, Skill] = {
     "history": HISTORY,
+    # Booking matches only on the ask to FIND a time ("acha um horário pra mim e o Felipe"), which
+    # says more than any single word the address book or the calendar claim ("agenda", "reunião").
+    "booking": BOOKING,
     "contacts": CONTACTS,
     "calendar": CALENDAR,
     "setup": SETUP,
@@ -165,7 +169,9 @@ def system_prompt_for(domain: str, settings, session_lang: str | None = None,
         guidance=guidance.format(
             owner_name=owner,
             owner_tz=getattr(settings, "calendar_timezone", "UTC"),
-            found_by_contacts=" and none found by the contacts skill" if "contacts" in targets else ""),
+            found_by_contacts=" and none found by the contacts skill" if "contacts" in targets else "",
+            look_days=getattr(settings, "booking_look_days", 7),
+            look_max_days=getattr(settings, "booking_look_max_days", 14)),
         describe=skill.describe.format(owner_name=owner),
         has_actions=bool(skill.enabled_verbs(settings)),
         session_lang=session_lang,

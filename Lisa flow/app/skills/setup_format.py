@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import unicodedata
 
-from ..presets import MEETING_MINUTES, NOTIFY_GUESTS, VIDEO_CALL
+from ..presets import BOOKING_NOTES, MEETING_MINUTES, NOTIFY_GUESTS, VIDEO_CALL
 from ..presets import fold as fold_name
 from ..roster import (
     ALL_CONTACTS, ALL_GROUPS, BOTH, DIRECTION_CHOICES, EXCEPTIONS, INBOUND, NEVER, NEVER_INBOUND,
@@ -541,6 +541,8 @@ def fmt_presets(snap: dict, pt: bool) -> str:
         value = bool(snap.get(key, True))
         lines.append(f"{labels[key]} - {preset_value(key, value, pt)} "
                      f"({_GLOSS[lang][(key, value)]})")
+    if snap.get(BOOKING_NOTES):
+        lines += ["", "*Notas de agendamento*" if pt else "*Booking notes*", snap[BOOKING_NOTES]]
     lines += ["", "*Locais*" if pt else "*Places*"]
     places = snap.get("places") or []
     if places:
@@ -577,6 +579,21 @@ def compose_set_presets(action: dict, state: dict) -> str | None:
     return "\n".join(lines)
 
 
+def compose_set_booking_notes(action: dict, state: dict) -> str:
+    """The notes as they will stand, and what they replace."""
+    notes = _clean(action.get("notes"))
+    before = (state.get("presets") or {}).get(BOOKING_NOTES)
+    pt = _lang(state) == "pt"
+    if not notes:
+        return "Apagar suas notas de agendamento?" if pt else "Clear your booking notes?"
+    head = "Confirmar — notas de agendamento:" if pt else "Confirm — booking notes:"
+    lines = [head, f"*{notes}*"]
+    if before and before != notes:
+        lines += ["", ("No lugar de: " if pt else "Replacing: ") + before]
+    lines.append("Salvo?" if pt else "Save it?")
+    return "\n".join(lines)
+
+
 def compose_save_place(action: dict, state: dict) -> str:
     name, address = _clean(action.get("name")), _clean(action.get("address"))
     before = _place_named(state.get("presets") or {}, name)
@@ -606,6 +623,15 @@ def fmt_set_presets(results: list, state: dict) -> str:
              for k, c in (data.get("changed") or {}).items() if k in labels]
     head = "Pronto." if pt else "Done."
     return f"{head} {'; '.join(parts)}." if parts else head
+
+
+def fmt_set_booking_notes(results: list, state: dict) -> str:
+    data = (results[0].get("data") or {}) if results else {}
+    pt = _lang(state) == "pt"
+    if not data.get("notes"):
+        return "Pronto. Apaguei suas notas de agendamento." if pt else "Done. Your booking notes are cleared."
+    return ("Pronto. Vou seguir essas notas quando achar horários para você." if pt else
+            "Done. I'll follow these notes when I find times for you.")
 
 
 def fmt_save_place(results: list, state: dict) -> str:
