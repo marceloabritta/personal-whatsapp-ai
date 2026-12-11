@@ -73,6 +73,9 @@ While setup is open, every message he sends without tagging you comes here. If o
 
 Keep every message short. State what changed, or ask the one question you need."""
 
+# Appended only when booking and presets are both on: the notes are read by the booking skill.
+BOOKING_NOTES_GUIDANCE = """**Booking notes** — {owner_name}'s own words on how he likes meetings arranged when you find a time for him: hours, days, gaps, places ("nunca antes das 10h", "sexta à tarde livre", "presencial só perto do escritório"). `setup.set_booking_notes` with `notes`: the COMPLETE notes as they should stand, his words kept, an earlier note he did not take back included. `notes: ""` clears them. Say nothing about it: the system asks him."""
+
 # Appended to GUIDANCE only when presets are ENABLED — with the feature off the model must not
 # be told about verbs its schema does not have.
 PRESETS_GUIDANCE = """**Meetings** — {owner_name}'s presets for the meetings you book for him. Four of them:
@@ -149,8 +152,8 @@ class RosterService:
     construction by deps (the skills fan-out builds handlers from settings alone)."""
 
     _VERBS = ("menu", "help", "list", "resolve", "enroll", "update", "remove",
-              "set_presets", "save_place", "remove_place")
-    _PRESET_VERBS = ("set_presets", "save_place", "remove_place")
+              "set_presets", "save_place", "remove_place", "set_booking_notes")
+    _PRESET_VERBS = ("set_presets", "save_place", "remove_place", "set_booking_notes")
 
     def __init__(self, settings, *, roster: Any = None, evolution: Any = None,
                  presets: Any = None) -> None:
@@ -395,6 +398,14 @@ class RosterService:
         return {"ok": True, "data": {"presets": after, "changed": changed},
                 "summary": "Meeting presets saved: " + "; ".join(
                     f"{k} {c['from']} -> {c['to']}" for k, c in changed.items())}
+
+    async def _set_booking_notes(self, inputs: dict) -> ActionResult:
+        text = inputs.get("notes")
+        if not isinstance(text, str):
+            return {"ok": False, "error": "validation", "summary": "notes must be text."}
+        now, before = await self.presets.set_booking_notes(text)
+        return {"ok": True, "data": {"notes": now, "before": before},
+                "summary": f"Booking notes {'saved' if now else 'cleared'}."}
 
     async def _save_place(self, inputs: dict) -> ActionResult:
         name = " ".join((inputs.get("name") or "").split())

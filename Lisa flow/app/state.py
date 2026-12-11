@@ -78,6 +78,10 @@ class MessageState(TypedDict, total=False):
     # History search (skills/history.py): what the search agent left for its own next turn in this
     # loop — the chats it narrowed to, what it already ruled out. Cleared on a fresh tag.
     history_notes: Optional[dict]
+    # Booking (skills/booking.py). `booking_agenda` is his calendar as her last `booking.look` read it:
+    # the days, and each event's hours, title, place and kind. What she offers is checked against it,
+    # and every message of hers is checked for its titles and places. Cleared on a fresh tag.
+    booking_agenda: Optional[dict]
 
     # --- per-turn scratch ---
     raw: dict
@@ -163,6 +167,13 @@ class MessageState(TypedDict, total=False):
     card_out: Optional[str]  # confirm sent a card this turn: the fingerprint of the action it asks about
     respond_route: str  # respond node's routing verdict: "reason" | "confirm" | "act"
     resolve_route: str  # resolve_pending node's verdict: "execute" (clean yes) | "route"
+
+    # The booking open in this chat, read from its own record (booking/store.py) at the start of every
+    # activation by the booking gate: the record outlives this thread, so it is never taken from here.
+    booking_thread: Optional[dict]
+    booking_route: str  # booking gate's verdict: "resolve" | "hold" (silent: not about the booking)
+    booking_heard: Optional[dict]  # the gate's read of this turn, for the record: {verdict, why}
+    alt_jid: Optional[str]  # the raw @lid/phone twin of remote_jid; a booking holds the chat under both
 
     # handoff (per-activation scratch)
     call: Optional[dict]  # {skill, request} the model asked for this pass

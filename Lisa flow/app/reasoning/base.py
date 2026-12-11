@@ -47,7 +47,7 @@ class Reasoner(Protocol):
 
     async def classify(
         self, *, system: str, messages: list, schema: dict,
-        max_tokens: int = 32, effort: str = "low",
+        max_tokens: int = 32, effort: str = "low", model: str | None = None,
     ) -> dict:
         """A single lightweight enforced-JSON call (no tools) over a neutral [{role, content}]
         conversation, returning the raw parsed object — used by the router's domain classifier so

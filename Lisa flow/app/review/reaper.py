@@ -105,6 +105,8 @@ class Reaper:
             settle_seconds=self.s.review_settle_window,
             batch=self.s.review_batch,
             scope_version=scope,
+            # A session with a booking still waiting is not over: graded once the booking closes.
+            hold_bookings=bool(getattr(self.s, "booking_enabled", False)),
         )
         done = 0
         for loop_id in loops:

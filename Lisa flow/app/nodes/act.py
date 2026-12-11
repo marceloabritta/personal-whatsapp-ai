@@ -142,8 +142,9 @@ async def act_node(
         close_reason = "model"
         # Fast lane for the reviewer: this session just ended, so it can be graded now rather
         # than waiting for the sweeper to notice it went quiet. Non-blocking, and a full queue
-        # simply drops it — the sweeper is the guarantee, this is only the latency win.
-        if reaper is not None:
+        # simply drops it — the sweeper is the guarantee, this is only the latency win. Not while a
+        # booking in this chat still waits for its answer: that session is not over.
+        if reaper is not None and not state.get("booking_thread"):
             reaper.offer(state.get("loop_id"))
     else:
         ttl = window_ttl(state, settings)
@@ -182,6 +183,8 @@ async def act_node(
         # No model ran: an earlier activation had read this message. Marked so the review does
         # not grade it as a silence she chose (review/store.py).
         nothing_new=state.get("nothing_new") or None,
+        # While a booking waits: what the gate made of this message ({verdict, why}).
+        booking_gate=state.get("booking_heard") or None,
         # Only on a turn a history search asked to send files on, so every other record is as it was.
         **({"files_asked": len(asked_files), "files_sent": files_sent} if asked_files else {}),
     )

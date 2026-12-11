@@ -42,6 +42,7 @@ _CLASSIFY_SYSTEM = (
     'chats. Only ever offered in {owner}\'s chat with himself.\n'
     '{contacts_rule}'
     '{history_rule}'
+    '{booking_rule}'
     '- "web": anything else — general questions, chit-chat, or looking something up online.\n'
     'Respond ONLY as JSON, e.g. {"domain": "calendar"}.'
 )
@@ -68,6 +69,15 @@ _HISTORY_RULE = (
     "offered in {owner}'s chat with himself.\n"
 )
 
+_BOOKING_RULE = (
+    '- "booking": {owner} asks the assistant to find or propose times for a meeting with someone '
+    "and arrange it with them, with no time fixed yet (\"acha um horário pra mim e o Felipe\", "
+    "\"find a time for me and Ana to talk\", \"vê quando ele pode\", \"manda uns horários pra "
+    "ele\"); or anything about a meeting the assistant is already arranging in this chat: the "
+    "times it offered, an answer to them, calling it off. A meeting asked for at a set time "
+    "(\"agendar amanhã 15h\") is calendar.\n"
+)
+
 # Added to the setup line only when presets are on, so with them off the classifier is not told
 # about a setting the setup skill cannot change.
 _PRESETS_CLAUSE = (
@@ -83,11 +93,12 @@ def _classify_system(owner: str, domains: list[str] | None = None,
     # classifier has to land a contacts request somewhere it never would otherwise.
     rule = _CONTACTS_RULE if domains and "contacts" in domains else ""
     history = _HISTORY_RULE if domains and "history" in domains else ""
+    booking = _BOOKING_RULE if domains and "booking" in domains else ""
     text = _CLASSIFY_SYSTEM
     if presets:
         text = text.replace("chats. Only ever offered", _PRESETS_CLAUSE + "Only ever offered", 1)
     return (text.replace("{contacts_rule}", rule).replace("{history_rule}", history)
-            .replace("{owner}", owner or "the owner"))
+            .replace("{booking_rule}", booking).replace("{owner}", owner or "the owner"))
 
 
 def _neutral(messages: list) -> list[dict]:

@@ -99,8 +99,15 @@ SAVE_PLACE = _verb(["name", "address"],
 # remove_place — forget a named address.
 REMOVE_PLACE = _verb(["name"], {"name": _STR, "confirmed": _CONFIRMED})
 
+# set_booking_notes — his own words on how he likes meetings arranged. "" clears them. Gated on
+# booking (skills/setup.py): only the booking skill reads them. No `confirmed`: nothing reads it
+# (approval is the owner's yes, stamped in code), and leaving it out keeps this verb free of the
+# optional-parameter cap.
+SET_BOOKING_NOTES = _verb(["notes"], {"notes": _STR})
+
 SETUP_TASK_SCHEMAS = {
     "menu": MENU, "help": HELP, "list": LIST, "resolve": RESOLVE,
     "enroll": ENROLL, "update": UPDATE, "remove": REMOVE,
     "set_presets": SET_PRESETS, "save_place": SAVE_PLACE, "remove_place": REMOVE_PLACE,
+    "set_booking_notes": SET_BOOKING_NOTES,
 }

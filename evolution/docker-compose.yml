@@ -102,6 +102,8 @@ services:
       # The fix loop: his own untagged "fix it" or "skip", outside any live window, goes to
       # Lisa's fix desk, which acts only in his chat with himself. Unset = the rule is off.
       FIX_REPLY_URL: http://lisa:8000/fix/reply
+      # Lisa holds a chat with POST /hold while a booking waits for its answer (up to 72 h);
+      # HOLD_MAX_SECONDS caps any hold (default 7 days, no line needed).
     networks:
       - evolution-net
 
@@ -157,7 +159,7 @@ services:
       # Anthropic prompt caching: the part of a prompt that repeats from one call to the next is
       # read back at a tenth of the input price. "false" sends the requests as they were before.
       PROMPT_CACHE_ENABLED: "true"
-      PROMPT_VERSION: "2026-12-09-hidden-id-guests"
+      PROMPT_VERSION: "2026-12-11-booking"
       # Automatic transcription — the roster-driven ambient path. Nothing is transcribed until
       # a chat is enrolled via "@lisa setup" in the chat with myself.
       AUTO_TRANSCRIBE_ENABLED: "true"
@@ -173,11 +175,16 @@ services:
       # then, no card goes out: she says he is not free, never what the other thing is, and may
       # offer one other time. "false" shows the card without looking, as before.
       BUSY_CHECK_ENABLED: "true"
+      # "@lisa acha um horário pra mim e o Felipe": she reads his calendar, offers three times in
+      # that chat, waits up to 72 h (the dispatcher holds the chat, POST /hold), wakes only for
+      # messages a cheap gate model says are about it, and books the one picked. "false" removes
+      # the skill from routing, prompts and schemas; a booking left open then opens no chat.
+      BOOKING_ENABLED: "true"
       # Session review — grades each turn once a session closes (app/review/). Reads the log,
       # writes only its own tables; nothing in the reply path awaits it. Scoped to the current
       # prompt_version so it never re-grades turns from code that no longer exists.
       REVIEW_ENABLED: "true"
-      REVIEW_SCOPE_VERSION: "2026-12-09-hidden-id-guests"
+      REVIEW_SCOPE_VERSION: "2026-12-11-booking"
       REVIEW_JUDGE_VERSION: "v10"
       REVIEW_MODEL: claude-opus-4-8
       # The fix loop (app/fixdesk/): a session the judge found a mistake in becomes a case; his

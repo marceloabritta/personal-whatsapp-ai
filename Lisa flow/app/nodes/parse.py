@@ -96,6 +96,7 @@ def parse_node(
         "audio_seconds": audio_seconds(message),
         "chat_key": ckey,
         "alt_key": alt or None,
+        "alt_jid": alt_jid or None,
         "chat_kind": chat_kind(remote_jid),
         "is_self_chat": bool(settings.owner_key) and ckey == settings.owner_key,
         "contact_cards": cards,

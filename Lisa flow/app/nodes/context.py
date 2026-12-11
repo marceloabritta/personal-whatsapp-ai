@@ -679,6 +679,8 @@ async def context_node(
         update["pending_call"] = None
         # The history search's notes belong to the search that wrote them.
         update["history_notes"] = None
+        # What a booking's last look read is this loop's; the booking itself is not (its record).
+        update["booking_agenda"] = None
 
     if card_keys:
         prior = [] if reset else list(state.get("seen_chat_keys") or [])

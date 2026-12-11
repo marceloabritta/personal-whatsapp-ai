@@ -16,7 +16,10 @@ from __future__ import annotations
 from ..state import MessageState
 from ..trace import Trace
 
-_READ_VERBS = {"list", "find"}
+_READ_VERBS = {"list", "find", "look"}
+# What a result may write into the state (`data["state"]`), and nothing else: a booking's look leaves
+# the calendar it read, and an offer or a booking leaves the booking as it now stands.
+_STATE_KEYS = {"booking_agenda", "booking_thread"}
 
 
 def _collect_ids(result: dict) -> list[str]:
@@ -82,6 +85,10 @@ def _for_record(res: dict) -> dict:
         out["data"] = {k: v for k, v in out["data"].items() if k != "seen_people"}
     if out.pop("private", False):
         out["summary"] = f"{out.get('task')} ran"
+        # A booking's look read his calendar, titles and places included. It is for her to choose
+        # with, not for the log.
+        if isinstance(out.get("data"), dict):
+            out["data"] = {k: v for k, v in out["data"].items() if k != "state"}
     return out
 
 
@@ -100,6 +107,7 @@ async def execute_node(state: MessageState, *, tools: dict, resolve_gates: dict 
 
     results: list[dict] = []
     observations: list[dict] = []
+    state_patch: dict = {}
     any_read = False
     any_fail = False
 
@@ -149,6 +157,9 @@ async def execute_node(state: MessageState, *, tools: dict, resolve_gates: dict 
                 if isinstance(ordinals, dict):
                     listed_chats = dict(ordinals)  # a new list REPLACES the old numbering
                 seen_people.update((res.get("data") or {}).get("seen_people") or {})
+                patch = (res.get("data") or {}).get("state")
+                if isinstance(patch, dict) and res.get("ok"):
+                    state_patch.update({k: v for k, v in patch.items() if k in _STATE_KEYS})
 
         res = dict(res or {})
         res.setdefault("task", task)
@@ -168,6 +179,7 @@ async def execute_node(state: MessageState, *, tools: dict, resolve_gates: dict 
     )
 
     return {
+        **state_patch,
         "messages": observations,
         "action_results": (state.get("action_results") or []) + [_for_record(r) for r in results],
         "seen_event_ids": seen,

@@ -221,6 +221,26 @@ async def lifespan(app: FastAPI):
             log.warning("fix desk disabled: %s", exc)
             fixdesk = None
 
+    # Bookings — the durable tier, the bookings still open at the last stop, and the sweeper that
+    # closes the ones nobody answered (telling him in his chat with himself). Best-effort: with no
+    # database the bookings live in memory, and a restart forgets the ones still waiting.
+    if deps.bookings is not None:
+        from .booking.runtime import owner_note_sender
+        from .booking.store import BookingDB
+
+        if s.database_url:
+            bdb = BookingDB(s.database_url, schema=s.log_schema)
+            try:
+                await bdb.open()
+                deps.bookings.db = bdb
+                await deps.bookings.load()
+                log.info('{"boot":"bookings","open":%d}', len(deps.bookings.open_threads()))
+            except Exception as exc:  # bookings must never block startup
+                log.warning("bookings durable tier disabled: %s", exc)
+                deps.bookings.db = None
+        deps.bookings.on_expired = owner_note_sender(deps)
+        deps.bookings.start()
+
     # History search — the index, the voice-note capture and the skill's store (app/history/).
     # Each part is switched on by its own HISTORY_* setting and is best-effort.
     from .history import runtime as history_runtime
@@ -250,6 +270,8 @@ async def lifespan(app: FastAPI):
         if reaper is not None:
             await reaper.aclose()
             await reviewer.store.aclose()
+        if deps.bookings is not None:
+            await deps.bookings.aclose()
         await deps.roster.aclose()
         if deps.presets is not None:
             await deps.presets.aclose()

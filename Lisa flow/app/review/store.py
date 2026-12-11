@@ -53,7 +53,7 @@ class ReviewStore:
     # -- reads ---------------------------------------------------------------
     async def pending_loops(
         self, *, judge_version: str, settle_seconds: float, batch: int,
-        scope_version: str | None = None,
+        scope_version: str | None = None, hold_bookings: bool = False,
     ) -> list[str]:
         """Loops that have gone quiet and carry no review at this rubric.
 
@@ -70,6 +70,8 @@ class ReviewStore:
              WHERE r.loop_id IS NULL
                AND l.updated_at < now() - make_interval(secs => %(settle)s)
                {"AND l.prompt_version = %(scope)s" if scope_version else ""}
+               {f"AND NOT EXISTS (SELECT 1 FROM {s}.booking_threads b WHERE b.status = 'offered' "
+                f"AND l.loop_id = ANY(b.loop_ids))" if hold_bookings else ""}
              ORDER BY l.updated_at
              LIMIT %(batch)s
         """

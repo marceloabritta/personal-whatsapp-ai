@@ -312,7 +312,7 @@ def h1_registry() -> None:
           and reason_runtime_for("history", on)["model"] == on.claude_model)
     check("no context block", context_block_for("history", {}, {"settings": on}) == (None, {}))
     check("it holds its loop, with setup", sorted(n for n, sk in SKILLS.items() if sk.holds_loop)
-          == ["history", "setup"])
+          == ["booking", "history", "setup"])
 
 
 # ============================ H2 — off is the pre-feature build ===========================

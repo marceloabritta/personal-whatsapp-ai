@@ -198,7 +198,7 @@ class AnthropicReasoner:
 
     async def classify(
         self, *, system: str, messages: list, schema: dict,
-        max_tokens: int = 32, effort: str = "low",
+        max_tokens: int = 32, effort: str = "low", model: str | None = None,
     ) -> dict:
         """One cheap enforced-JSON call, no tools, over a neutral conversation, returning the raw
         parsed object. Used by the router's domain classifier; raises on failure so the caller
@@ -206,7 +206,9 @@ class AnthropicReasoner:
         client = self._client_or_make()
         convo = [{"role": m["role"], "content": m["content"]} for m in messages]
         resp = await client.messages.create(
-            model=self.s.claude_model,
+            # `model` lets a caller pick a cheaper one (the booking gate runs Haiku on every message
+            # while a booking waits). Thinking off at low effort is accepted by every model used here.
+            model=model or self.s.claude_model,
             max_tokens=max_tokens,
             system=system,
             messages=convo,

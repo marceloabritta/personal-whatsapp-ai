@@ -32,6 +32,7 @@ from .deps import Deps
 from .skills import resolve_gates as default_resolve_gates
 from .nodes.act import act_node, route_after_act
 from .nodes.auto_transcribe import auto_transcribe_node, route_after_auto
+from .nodes.booking_gate import booking_gate_node, route_after_booking_gate
 from .nodes.confirm import confirm_node, route_after_confirm
 from .nodes.context import context_node, route_after_context
 from .nodes.execute import execute_node
@@ -60,7 +61,7 @@ def build_graph(deps: Deps, checkpointer=None):
     g.add_node(
         "gate",
         partial(gate_node, sessions=deps.sessions, roster=deps.roster,
-                settings=deps.settings, trace=deps.trace),
+                settings=deps.settings, trace=deps.trace, bookings=deps.bookings),
     )
     g.add_node(
         "transcribe",
@@ -78,6 +79,12 @@ def build_graph(deps: Deps, checkpointer=None):
         partial(context_node, evolution=deps.evolution, echoes=deps.echoes,
                 settings=deps.settings, trace=deps.trace, transcription=deps.transcription,
                 confirm_policies=deps.confirm_policies or {}),
+    )
+    # While a booking waits in this chat, only a message about it goes on (nodes/booking_gate.py).
+    g.add_node(
+        "booking_gate",
+        partial(booking_gate_node, bookings=deps.bookings, reasoner=deps.reasoner,
+                settings=deps.settings, trace=deps.trace),
     )
     g.add_node(
         "resolve_pending",
@@ -136,7 +143,11 @@ def build_graph(deps: Deps, checkpointer=None):
     # A message an earlier activation already read leaves nothing to decide: straight to `act`,
     # which says nothing and keeps the window.
     g.add_conditional_edges(
-        "context", route_after_context, {"resolve": "resolve_pending", "hold": "act"},
+        "context", route_after_context, {"resolve": "booking_gate", "hold": "act"},
+    )
+    # A message that is not about the booking waiting here: silent, straight to `act`.
+    g.add_conditional_edges(
+        "booking_gate", route_after_booking_gate, {"resolve": "resolve_pending", "hold": "act"},
     )
     g.add_conditional_edges(
         "resolve_pending", route_after_resolve,

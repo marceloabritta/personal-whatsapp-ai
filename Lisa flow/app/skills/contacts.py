@@ -247,7 +247,7 @@ def contacts_resolve_gate(verb: str, inputs: dict, state: dict):
             return None, {"error": "not_owner",
                           "summary": "Only the owner can look contacts up. Say nothing about it."}
         # Fetching an address for an invite: the invitation carries it to the room regardless.
-        if stack and stack[-1].get("domain") == "calendar":
+        if stack and stack[-1].get("domain") in ("calendar", "booking"):
             room["_reveal_emails"] = True
         return {**inputs, **room}, None
     if verb == "create":
@@ -333,7 +333,7 @@ CONTACTS = Skill(
     context_provider=contacts_context,
     enabled_by="contacts_crud_on",
     owner_only=True,
-    calls={"calendar"},
+    calls={"calendar", "booking"},
     # Local, short, no live-web hops — the fast lane, same as calendar and setup.
     model="claude-sonnet-5",
     effort="medium",
