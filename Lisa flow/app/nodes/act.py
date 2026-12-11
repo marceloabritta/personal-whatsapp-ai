@@ -142,8 +142,9 @@ async def act_node(
         close_reason = "model"
         # Fast lane for the reviewer: this session just ended, so it can be graded now rather
         # than waiting for the sweeper to notice it went quiet. Non-blocking, and a full queue
-        # simply drops it — the sweeper is the guarantee, this is only the latency win.
-        if reaper is not None:
+        # simply drops it — the sweeper is the guarantee, this is only the latency win. Not while a
+        # booking in this chat still waits for its answer: that session is not over.
+        if reaper is not None and not state.get("booking_thread"):
             reaper.offer(state.get("loop_id"))
     else:
         ttl = window_ttl(state, settings)
