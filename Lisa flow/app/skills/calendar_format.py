@@ -514,14 +514,44 @@ def fmt_update(results: list, state: dict) -> str:
     return _done_card(_CHANGED, results, state)
 
 
+# The same for a cancellation: that it is cancelled and, when the event had guests, whether they
+# were emailed, in a paragraph of its own. The card used to say "Cancelado:", the title and the
+# date, all of which were on the confirmation he had just said yes to. Each entry: (opening,
+# guests emailed, guests not told). There is no link: the event is gone.
+_CANCELLED = {
+    "pt": [
+        ("OK, cancelado.", "Já avisei os convidados por email.",
+         "Os convidados não foram avisados."),
+        ("Pronto, cancelei.", "Os convidados receberam o aviso por email.",
+         "Não avisei os convidados."),
+        ("Feito, tirei da agenda.", "Mandei um email avisando os convidados.",
+         "Os convidados não receberam aviso."),
+    ],
+    "en": [
+        ("OK, cancelled.", "I've let the guests know by email.",
+         "The guests weren't notified."),
+        ("Done, it's cancelled.", "The guests got an email about it.",
+         "I didn't notify the guests."),
+        ("All set, it's off the calendar.", "I emailed the guests to let them know.",
+         "The guests weren't told."),
+    ],
+    "es": [
+        ("OK, cancelado.", "Ya les avisé a los invitados por correo.",
+         "No se avisó a los invitados."),
+        ("Listo, lo cancelé.", "Los invitados recibieron el aviso por correo.",
+         "No les avisé a los invitados."),
+        ("Hecho, lo saqué de la agenda.", "Les mandé un correo a los invitados para avisarles.",
+         "Los invitados no recibieron aviso."),
+    ],
+}
+
+
 def fmt_delete(results: list, state: dict) -> str:
-    lang = _lang(state); L = _L[lang]
     d = (results[0].get("data") or {})
-    lines = [f"{L['cancelled']}:", "", d.get("title") or L["event"]]
-    lines.extend(_when(d, lang, _today(state), _home(state)))
-    if d.get("had_attendees"):
-        lines.append(L["guests_did"] if d.get("notified", True) else L["guests_silent"])
-    return _joined(lines)
+    opening, told, silent = _pick(_CANCELLED[_lang(state)], d.get("event_id"))
+    if not d.get("had_attendees"):
+        return opening
+    return _joined([opening, "", told if d.get("notified", True) else silent])
 
 
 # --- he is not free then ------------------------------------------------------------------

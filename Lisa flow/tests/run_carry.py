@@ -349,7 +349,9 @@ async def refusal_checks() -> None:
     st = await c.say("ok")
     check("[não cancela] his ok to her answer cancels nothing", c.cal.n("delete") == 0,
           str(st.get("action_results")))
-    check("[não cancela] and sends no cancellation", not any("Cancelled" in t for _, t in c.evo.sent))
+    from app.skills.calendar_format import _CANCELLED
+    said = {v[0] for t in _CANCELLED.values() for v in t}
+    check("[não cancela] and sends no cancellation", not any(set(t.split("\n")) & said for _, t in c.evo.sent))
 
     for refusal in ("pode deixar", "não, deixa"):
         c = Chat()
