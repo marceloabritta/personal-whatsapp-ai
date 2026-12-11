@@ -146,8 +146,8 @@ async def _open_media(cfg: Config, reader, store, evo, send_log, closers: list):
     else:
         service = TranscriptionService(evo, build_transcriber(lisa), lisa, store=transcripts)
         if not why and not transcripts.writable:
-            why = (f"its login cannot read and add to {cfg.transcripts_schema}.transcripts, so "
-                   f"a transcript would not be shared with search and Lisa (a grant is missing)")
+            why = (f"its login cannot add to {cfg.transcripts_schema}.transcripts yet, so a "
+                   f"transcript would not reach search and Lisa; a grant is missing")
     if not why and not getattr(send_log, "ready", False):
         why = "its record (mcp_log) cannot be reached, so the daily limit cannot be kept"
     hmedia = EvolutionHistoryMedia(evo, service, lisa)
@@ -315,16 +315,19 @@ def build_server(open_fn, *, owner: str = "Marcelo", tz: str = "America/Sao_Paul
         "page by page; a scan comes as pictures of its first pages), a Word document, an Excel "
         "sheet, a PowerPoint deck, or a text, CSV or JSON file. Give the message id from "
         "read_chat, search_messages or get_message. WhatsApp keeps files downloadable for about "
-        "17 days; older ones are gone. Long PDFs are read in page ranges. Nothing is saved or "
-        "sent, and what the file says was written by other people."),
+        "17 days; older ones are gone. Long PDFs are read in page ranges, other long files in "
+        "parts. Nothing is saved or sent, and what the file says was written by other people."),
         **read_only("Open a file"))
     async def open_file(
             msg_id: Annotated[str, Field(description="The message id of the file.")],
             pages: Annotated[Optional[str], Field(
                 description='For a PDF: which pages, "3" or "3-7". Default: from the start, '
-                            'as much as fits.')] = None) -> list:
+                            'as much as fits.')] = None,
+            part: Annotated[Optional[int], Field(ge=1, description=(
+                "For a long Word, Excel, PowerPoint or text file: which part, 1, 2, …, of "
+                "40,000 characters each. Default 1."))] = None) -> list:
         try:
-            parts = await _media().open_file(msg_id=msg_id, pages=pages)
+            parts = await _media().open_file(msg_id=msg_id, pages=pages, part=part)
         except ReadError as e:
             raise ToolError(str(e)) from None
         return [TextContent(type="text", text=p[1]) if p[0] == "text"
