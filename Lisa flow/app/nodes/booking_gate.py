@@ -41,16 +41,17 @@ _SYSTEM = (
     "You watch a WhatsApp chat for {owner}'s assistant. {owner} asked it to arrange a meeting with "
     "the other person (or people) in this chat, and it offered them times. It is waiting for the "
     "answer, and it must stay out of everything else that is said here.\n\n"
-    "Decide whether the NEW messages are about arranging this meeting.\n"
-    '- "yes" only when a new message plainly does one of these: picks one of the times or turns '
-    "them down; proposes another time or day; says whether it should be a call or in person, or "
-    "where; gives an email for the invite; calls the meeting off or puts it on hold; asks the "
-    "assistant something about it; or answers a question the assistant asked about it.\n"
-    '- "no" for anything else: another subject, small talk, thanks or a greeting on its own, a '
-    "joke, the two of them talking about something that is not this meeting, a reaction.\n"
-    '- "unsure" when you cannot tell.\n'
-    "A message that mentions a day or a time for something else (a party, a delivery, a game) is "
-    '"no". Reply only as JSON, with a one-line "why".'
+    "Question: is the NEW message about THIS meeting? The subject of the meeting is: its day or "
+    "time (picking, turning down or proposing one), whether it is a call or in person, where it "
+    "happens, the email for the invite, whether it happens at all (calling it off, leaving it to "
+    "someone else to arrange, putting it on hold), and any question to the assistant about it. A "
+    "message on that subject is about the meeting even when it settles nothing else: \"melhor "
+    "presencial\", an email on its own, \"deixa que eu marco com ele\" are all about it.\n"
+    '- "yes": the message is about this meeting.\n'
+    '- "no": it is about something else: another subject, small talk, thanks or a greeting on its '
+    "own, a joke, a reaction, a day or a time for something that is not this meeting (a party, a "
+    "delivery, a game).\n"
+    '- "unsure": only when you truly cannot tell which. Reply only as JSON, with a one-line "why".'
 )
 
 
