@@ -2,7 +2,7 @@
 history/fake.py. Every person, number, group id and line here is made up."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 from ..history.fake import CHATS, OWNER_KEY, ts_of
 
@@ -84,13 +84,39 @@ class FakeEvolution:
         self.calls.append(("fetch_owner_jid",))
         return None if self.fail else OWNER_KEY
 
-    async def send_text(self, number: str, text: str, *, quoted: Optional[dict] = None):
+    async def send_text_record(self, number: str, text: str, *, quoted: Optional[dict] = None):
+        """The record Evolution returns for a send: a conversation, its quote beside it."""
         self.calls.append(("send_text", number))
         if self.fail or self.send_fails:
             return None
         msg_id = f"3EB0SENT{len(self.sent) + 1:04d}"
         self.sent.append({"number": number, "text": text, "quoted": quoted, "id": msg_id})
-        return msg_id
+        jid = number if "@" in number else f"{number}@s.whatsapp.net"
+        record = {"key": {"remoteJid": jid, "fromMe": True, "id": msg_id}, "pushName": "",
+                  "status": "PENDING", "message": {"conversation": text},
+                  "messageType": "conversation", "messageTimestamp": 1796961673,
+                  "source": "unknown"}
+        if quoted:
+            record["contextInfo"] = {"stanzaId": quoted["id"], "quotedMessage": {"conversation": "…"}}
+        return record
+
+    async def send_text(self, number: str, text: str, *, quoted: Optional[dict] = None):
+        record = await self.send_text_record(number, text, quoted=quoted)
+        return None if record is None else record["key"]["id"]
+
+
+class FakeHandoff:
+    """The dispatcher's webhook, in memory: what the server handed it. `fail` refuses each one."""
+
+    def __init__(self, *, fail: Optional[str] = None) -> None:
+        self.fail = fail
+        self.bodies: list[dict] = []
+
+    async def hand(self, body: dict):
+        if self.fail:
+            return self.fail
+        self.bodies.append(body)
+        return None
 
 
 class FakeSendLog:
@@ -126,8 +152,12 @@ class FakeSendLog:
         return sum(1 for r in self.rows if r["outcome"] == "sent")
 
 
+_DEFAULT = object()
+
+
 async def open_fake(owner_name: str = "Marcelo", *, send_enabled: bool = True,
-                    send_log: Optional[FakeSendLog] = None, **evo_kwargs):
+                    send_log: Optional[FakeSendLog] = None, handoff: Any = _DEFAULT,
+                    **evo_kwargs):
     """(reader, sender, closers) over the invented dataset, as server.open_services returns
     them. Sending is on, into FakeEvolution: nothing leaves the process."""
     from ..history.fake import FakeHistoryStore
@@ -139,5 +169,6 @@ async def open_fake(owner_name: str = "Marcelo", *, send_enabled: bool = True,
     reader = Reader(store, FakeEvolution(**evo_kwargs), tz=zone("America/Sao_Paulo"),
                     owner_name=owner_name)
     sender = Sender(reader, enabled=send_enabled,
-                    log_store=send_log if send_log is not None else FakeSendLog())
+                    log_store=send_log if send_log is not None else FakeSendLog(),
+                    handoff=FakeHandoff() if handoff is _DEFAULT else handoff)
     return reader, sender, []

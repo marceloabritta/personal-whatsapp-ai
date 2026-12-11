@@ -55,6 +55,16 @@ class Evolution:
         Returns the sent WhatsApp message id on success so the caller can record it
         for echo-filtering; an empty string if the send was 2xx but no id came back
         (still a success); None on failure."""
+        record = await self.send_text_record(number, text, quoted=quoted)
+        if record is None:
+            return None
+        return (record.get("key") or {}).get("id") or ""
+
+    async def send_text_record(self, number: str, text: str, *,
+                               quoted: Optional[dict] = None) -> Optional[dict]:
+        """send_text, returning the message as Evolution stored it ({key, message, contextInfo,
+        messageTimestamp, …}: the record its webhooks carry) instead of only its id. {} when the
+        send was 2xx with no readable body (still a success); None on failure."""
         payload: dict = {"number": number, "text": text}
         if quoted:
             payload["quoted"] = {"key": quoted}
@@ -69,9 +79,8 @@ class Evolution:
         try:
             data = resp.json()
         except ValueError:
-            return ""
-        key = (data.get("key") if isinstance(data, dict) else None) or {}
-        return key.get("id") or ""
+            return {}
+        return data if isinstance(data, dict) else {}
 
     async def send_media(
         self, number: str, *, mediatype: str, mimetype: str, media_b64: str,

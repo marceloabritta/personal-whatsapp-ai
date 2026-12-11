@@ -121,9 +121,11 @@ over invented data, and `tests/run_mcp_read.py` and `tests/run_mcp_send.py` chec
 `send_message` sends one text from the owner's own account. Claude Code asks him before every send
 (an `ask` permission rule on his Mac), and the server refuses an empty or over-long text, or a
 recipient that is neither a chat he has nor a number on WhatsApp. Every attempt is recorded in
-`mcp_log.sends`. Lisa does not see these sends as they happen: Evolution posts no webhook for a
-message it sends itself, so a text opening with `@lisa` does not summon her. She reads it later, in
-the chat's history. `MCP_SEND_ENABLED: "false"` turns sending off and leaves reading as it is.
+`mcp_log.sends`. Lisa takes each send as a message he typed: Evolution posts no webhook for a
+message it sends itself, so the server hands every send to the dispatcher (`DISPATCHER_URL`),
+shaped as the webhook for his typing. A text opening with `@lisa` summons her, and in a chat where
+she waits on his answer, it answers her. `MCP_SEND_ENABLED: "false"` turns sending off and leaves
+reading as it is.
 
 ## Adding a new flow without risking the core
 
