@@ -6,6 +6,7 @@ ownership) and forwards the *raw, unmodified* payload to the flow that owns the 
 
     @lisa                              ─▶  Lisa flow   (LangGraph brain, :8000)
     (untagged)                         ─▶  the chat's current owner-flow, if its window is live
+    (untagged, chat on hold)           ─▶  the flow holding the chat (POST /hold), for as long as it asked
     (his own "fix it"/"skip"/"undo")   ─▶  FIX_REPLY_URL, if configured and no window is live
     (any voice note)                   ─▶  AUTO_TRANSCRIBE_URL, additionally, if configured
 
@@ -19,7 +20,11 @@ Routing invariants (mirror each flow's own gate, which stays as the final arbite
   - the tag always wins and (re)assigns ownership of the chat;
   - an untagged message follows the last owner while that chat's window is live;
   - a flow's own echoed reply (recognised by its header, not a tag) never re-summons and
-    never self-extends the window.
+    never self-extends the window;
+  - a flow may HOLD a chat for longer than the window (`POST /hold`): Lisa does, while she waits
+    days for someone to pick one of the times she offered. A hold is its own record, apart from
+    the window: a message never extends it, the window rule still comes first, and only the flow
+    that set it lets it go (ttl 0) or lets it lapse.
 
 A forward that cannot reach its flow is tried again for a short while, in order per chat
 (`Forwarder`): a flow being redeployed is gone for some seconds, and the message sent in
@@ -182,6 +187,9 @@ class Config:
         self.drain_trigger = int(os.getenv("DRAIN_TRIGGER", "5"))
         self.drain_window = float(os.getenv("DRAIN_WINDOW_SECONDS", "60"))
         self.drain_quiet = float(os.getenv("DRAIN_QUIET_SECONDS", "180"))
+        # The longest a flow may hold a chat (POST /hold). Lisa asks for at most 72 h; a week is the
+        # ceiling, so a hold that is never released cannot route a chat to a flow forever.
+        self.hold_max = int(os.getenv("HOLD_MAX_SECONDS", str(7 * 24 * 3600)))
 
     def route_for_tag(self, text: str) -> str | None:
         """The forward URL whose tag-set this text is summoned with, or None."""
@@ -208,8 +216,9 @@ class OwnerStore:
     REDIS_RETRY_AFTER = 5.0  # seconds Redis is left alone after it fails
     MEM_SWEEP_AT = 2048  # windows held in memory before the lapsed ones are swept out
 
-    def __init__(self, redis_url: str | None, ttl: int) -> None:
+    def __init__(self, redis_url: str | None, ttl: int, prefix: str = "disp:owner:") -> None:
         self.ttl = ttl
+        self.prefix = prefix
         self._redis = None
         self._mem: dict[str, tuple[str, float]] = {}
         self._redis_down = False  # the last Redis call failed
@@ -230,7 +239,11 @@ class OwnerStore:
 
     @staticmethod
     def _key(jid: str) -> str:
+        """The window's Redis key (tests read it straight off the class)."""
         return f"disp:owner:{jid}"
+
+    def _k(self, jid: str) -> str:
+        return f"{self.prefix}{jid}"
 
     def state(self) -> str:
         """Where windows are being kept: "redis", "memory" (none configured) or
@@ -263,17 +276,22 @@ class OwnerStore:
         await self._redis_call("ping")
         return self.state()
 
-    async def set(self, jid: str, url: str) -> None:
+    async def set(self, jid: str, url: str, ttl: int | None = None) -> None:
         if len(self._mem) >= self.MEM_SWEEP_AT:
             now = time.time()
             self._mem = {j: item for j, item in self._mem.items() if item[1] > now}
         # Memory first, so its copy lapses no later than Redis's: when Redis says a window is
         # over, memory must not bring it back.
-        self._mem[jid] = (url, time.time() + self.ttl)
-        await self._redis_call("set", self._key(jid), url, ex=self.ttl)
+        ttl = int(ttl or self.ttl)
+        self._mem[jid] = (url, time.time() + ttl)
+        await self._redis_call("set", self._k(jid), url, ex=ttl)
+
+    async def delete(self, jid: str) -> None:
+        self._mem.pop(jid, None)
+        await self._redis_call("delete", self._k(jid))
 
     async def get(self, jid: str) -> str | None:
-        answered, url = await self._redis_call("get", self._key(jid))
+        answered, url = await self._redis_call("get", self._k(jid))
         if answered and url:
             return url
         # Redis failed, or has nothing: a window opened while it was down exists only here.
@@ -495,6 +513,8 @@ app = FastAPI(title="Flow dispatcher", version="1.0.0")
 @app.on_event("startup")
 async def _startup() -> None:
     app.state.owners = OwnerStore(cfg.redis_url, cfg.window_ttl)
+    # Holds share the owner store's machinery (memory plus Redis) under their own keys.
+    app.state.holds = OwnerStore(cfg.redis_url, cfg.window_ttl, prefix="disp:hold:")
     app.state.http = httpx.AsyncClient(timeout=10.0)
     app.state.forwards = Forwarder(app.state.http, cfg.forward_retry)
     log.info(
@@ -530,8 +550,43 @@ async def health() -> dict:
         "max_message_age": cfg.max_message_age,
         "drain": breaker.state(),
         "owner_store": app.state.owners.state(),
+        "hold_max": cfg.hold_max,
         "forwards": forwards.state() if forwards else None,
     }
+
+
+@app.post("/hold")
+async def hold(request: Request) -> Response:
+    """A flow holds chats for itself: {"jids": [...], "url": <its forward URL>, "ttl": seconds}.
+
+    While held, an untagged message in that chat that no live window claims goes to `url`. "ttl"
+    0 lets the hold go. Only a configured flow URL can hold a chat, so nothing can point a chat at
+    an address of its own choosing; the dispatcher's port is bound to localhost anyway. Answers
+    {"held": n} with how many chats were changed."""
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(status_code=400)
+    known = {u for _, u in cfg.routes}
+    url = body.get("url") or cfg.routes[0][1]
+    jids = [j for j in (body.get("jids") or []) if isinstance(j, str) and "@" in j]
+    try:
+        ttl = int(body.get("ttl") or 0)
+    except (TypeError, ValueError):
+        return Response(status_code=400)
+    if url not in known or not jids or ttl < 0:
+        return Response(status_code=400)
+    holds = getattr(app.state, "holds", None)
+    if holds is None:
+        return Response(status_code=503)
+    ttl = min(ttl, cfg.hold_max)
+    for jid in dict.fromkeys(jids):
+        if ttl:
+            await holds.set(jid, url, ttl=ttl)
+        else:
+            await holds.delete(jid)
+    log.info(json.dumps({"route": "hold" if ttl else "release", "jids": jids, "ttl": ttl}))
+    return Response(content=json.dumps({"held": len(set(jids))}), media_type="application/json")
 
 
 async def _forward(url: str, body: dict) -> None:
@@ -596,6 +651,16 @@ async def webhook(request: Request, background: BackgroundTasks) -> Response:
         if url not in forwarded:
             background.add_task(_forward, url, body)
         log.info('{"route":"window","jid":"%s","url":"%s"}', jid, url)
+        return Response(status_code=200)
+
+    # 2b) A chat a flow is holding (POST /hold) → that flow. After the window rule, so a live
+    #     conversation with another flow keeps its messages; never extended by a message.
+    holds = getattr(app.state, "holds", None)  # made at startup
+    url = await holds.get(jid) if holds is not None else None
+    if url:
+        if url not in forwarded:
+            background.add_task(_forward, url, body)
+        log.info('{"route":"held","jid":"%s","url":"%s"}', jid, url)
         return Response(status_code=200)
 
     # 3) His answer to a fix plan → the fix desk. After the window rule on purpose: while he is
