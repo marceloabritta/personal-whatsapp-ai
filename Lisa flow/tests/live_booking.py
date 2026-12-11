@@ -276,15 +276,16 @@ async def in_person() -> dict:
         "in person: format is in person": (t.get("format") == "in_person", said),
         "in person: travel time to and from in-person meetings (>= 45 min)":
             (all((gap(s, ev_, {"in_person"}) or 999) >= 45 for s in slots), said),
-        "in person: time to get there after a call (>= 20 min)":
-            (all((gap(s, ev_, {"call"}) or 999) >= 20 for s in slots), said),
+        "in person: time to get there after a call (>= 30 min)":
+            (all((gap(s, ev_, {"call"}) or 999) >= 30 for s in slots), said),
         "in person: not on the trip day": (all(s[0].weekday() != 2 for s in slots), said),
     }
 
 
 async def other_clock() -> dict:
     c = Chat(JOHN_JID, "John Carter")
-    c.past("Hey Marcelo, great meeting you in SF. Let's find time to talk next week!", mine=False)
+    c.past("Hey Marcelo, great meeting you at the conference. I'm back home in New York now, "
+           "let's find time to talk next week!", mine=False)
     c.past("Sure! My assistant will send some times.", mine=True)
     said = await c.say(f"{c.tag} find a time for me and John to talk next week, on a call")
     slots = c.slots()
@@ -297,8 +298,8 @@ async def other_clock() -> dict:
         "other clock: she knows John is on New York time": (t.get("counterpart_tz") == "America/New_York", said),
         "other clock: every time is in John's working day too (08:30-18:00 NY)":
             (all((a.hour, a.minute) >= (8, 30) and (b.hour, b.minute) <= (18, 0) for a, b in there), said),
-        "other clock: the offer shows both clocks": ("ET" in said or "Nova York" in said
-                                                     or "New York" in said, said),
+        "other clock: the offer shows both clocks, his and John's":
+            ("BRT" in said and ("ET" in said or "New York" in said), said),
         "other clock: written in English": ("Hi John" in said or "Which works" in said, said),
     }
 
