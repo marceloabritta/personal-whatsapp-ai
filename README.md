@@ -104,6 +104,20 @@ a secretary would, and nothing more:
 
 Off by default. Turn it on with `BUSY_CHECK_ENABLED=true` on the flow.
 
+## WhatsApp for Claude sessions (MCP)
+
+The `whatsapp_mcp` container gives the Claude sessions on the owner's Mac his chats, contacts and
+groups as MCP tools: `list_chats`, `read_chat`, `search_messages`, `get_message`, `find_contact`,
+`list_groups`, `group_info` and `status`. Nothing listens on a port. Each session starts its own
+server over SSH and talks to it on stdin/stdout:
+
+    claude mcp add --scope user whatsapp -- /usr/bin/ssh -T -o BatchMode=yes secretaria-droplet docker exec -i whatsapp_mcp python -m app.mcp
+
+It reads the history index (`lisa_search`) through its own read-only database login
+(`whatsapp_mcp`), and contacts, groups and the newest messages from Evolution. It holds no model,
+Google or transcription keys. The code is in `Lisa flow/app/mcp/`; `python -m app.mcp --fake` runs it
+over invented data, and `tests/run_mcp_read.py` checks it. For now it only reads.
+
 ## Adding a new flow without risking the core
 
 The dispatcher fans out by tag, so a new/experimental feature ships as its **own tag → its

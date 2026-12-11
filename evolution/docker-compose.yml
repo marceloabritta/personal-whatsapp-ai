@@ -5,7 +5,7 @@
 #
 #  NB: this file is the canonical record of what runs in production. The droplet
 #  deploys it as a base compose (api/redis/postgres) + a docker-compose.override.yml
-#  (dispatcher/lisa, and the api's patched build) whose only intentional difference is ABSOLUTE build
+#  (dispatcher/lisa/whatsapp_mcp, and the api's patched build) whose only intentional difference is ABSOLUTE build
 #  contexts under /opt/personal-whatsapp-ai (this file uses repo-relative paths).
 #  Env, models, ports and versions here mirror the live override — keep them in sync.
 # ============================================================================
@@ -227,6 +227,32 @@ services:
       HISTORY_ENABLED: "true"
       HISTORY_MODEL: claude-opus-5-5
       HISTORY_EFFORT: medium
+    networks:
+      - evolution-net
+
+  # WhatsApp for the Claude sessions on the owner's Mac (Lisa flow/app/mcp/). Nothing listens: each
+  # session runs `ssh secretaria-droplet docker exec -i whatsapp_mcp python -m app.mcp`, its own
+  # process over stdio, and the container only stays up for that. Its env is the least it needs:
+  # Evolution, a read-only login to the search index (role whatsapp_mcp: SELECT on lisa_search, and
+  # its own schema mcp_log), the owner's name and clock. No model, Google or transcription keys.
+  # Restarting it cuts the open sessions; Claude reconnects with /mcp. Lisa never depends on it.
+  whatsapp_mcp:
+    container_name: whatsapp_mcp
+    build:
+      context: ../Lisa flow
+      dockerfile: Dockerfile.mcp
+    restart: always
+    init: true
+    depends_on:
+      - api
+      - postgres
+    environment:
+      EVOLUTION_URL: http://api:8080
+      EVOLUTION_APIKEY: ${AUTHENTICATION_API_KEY}
+      EVOLUTION_INSTANCE: secretaria
+      OWNER_NAME: "Marcelo"
+      OWNER_TIMEZONE: America/Sao_Paulo
+      MCP_DATABASE_URL: postgresql://whatsapp_mcp:${WHATSAPP_MCP_DB_PASSWORD}@postgres:5432/evolution
     networks:
       - evolution-net
 

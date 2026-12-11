@@ -537,6 +537,32 @@ class PgHistoryStore:
             log.warning("history get_message failed: %s", exc)
             return None
 
+    async def chat_summaries(self, keys: list[str]) -> dict[str, ChatSummary]:
+        """The index's summary of each chat key given, by key; keys it doesn't hold are absent."""
+        if self._pool is None or not keys:
+            return {}
+        try:
+            rows = await self._q(f"SELECT {_CHAT_COLS} FROM {self.schema}.chats WHERE chat = ANY(%s)",
+                                 (list(keys),))
+            return {r["chat"]: self._chat(r) for r in rows}
+        except Exception as exc:
+            log.warning("history chat_summaries failed: %s", exc)
+            return {}
+
+    async def people(self) -> list[dict]:
+        """Every jid the index knows, with its names: [{jid, canonical, name, contact_name,
+        push_name, chat_name}]. `canonical` is the chat key the jid belongs to (an @lid's phone
+        twin, when known). A few thousand rows on production; callers cache it."""
+        if self._pool is None:
+            return []
+        try:
+            return await self._q(
+                f"SELECT jid, canonical, name, contact_name, push_name, chat_name "
+                f"FROM {self.schema}.jids")
+        except Exception as exc:
+            log.warning("history people failed: %s", exc)
+            return []
+
     async def coverage(self) -> dict:
         """What the index holds, as of at most COVERAGE_TTL ago. Every search asks for it before
         its first model call, and counting it reads the whole table (~0.5 s on production);

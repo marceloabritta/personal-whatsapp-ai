@@ -233,13 +233,98 @@ class Evolution:
                 return jid
         return None
 
-    async def _find_messages(self, where: dict) -> list[dict]:
-        """One findMessages page. Returns [] on any failure so one bad query can't
-        take down the other in fetch_history."""
+    async def connection_state(self) -> Optional[str]:
+        """The instance's link to WhatsApp as Evolution reports it ("open", "connecting",
+        "close"), or None when Evolution cannot be reached."""
         try:
-            resp = await self._post(
-                f"/chat/findMessages/{self.instance}", {"where": where}
-            )
+            resp = await self._get(f"/instance/connectionState/{self.instance}")
+            if resp.status_code >= 400:
+                log.error("connectionState failed %s: %s", resp.status_code, resp.text[:300])
+                return None
+            data = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            log.error("connectionState error: %s", exc)
+            return None
+        if not isinstance(data, dict):
+            return None
+        inst = data.get("instance") if isinstance(data.get("instance"), dict) else data
+        return inst.get("state") or None
+
+    async def group_info(self, group_jid: str) -> Optional[dict]:
+        """One group's metadata, asked of WhatsApp: subject, desc, size, creation, owner, announce,
+        restrict, and participants as [{id (…@lid), phoneNumber (…@s.whatsapp.net), admin}].
+        None on any failure. Unlike fetchAllGroups (which asks for every group at once and took
+        over 30 s on production), one group answers in under a second."""
+        try:
+            resp = await self._get(f"/group/findGroupInfos/{self.instance}",
+                                   {"groupJid": group_jid})
+            if resp.status_code >= 400:
+                log.error("findGroupInfos failed %s: %s", resp.status_code, resp.text[:300])
+                return None
+            data = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            log.error("findGroupInfos error: %s", exc)
+            return None
+        return data if isinstance(data, dict) and data.get("id") else None
+
+    async def find_contacts(self) -> list[dict]:
+        """Every contact Evolution has stored, as its rows ({remoteJid, pushName, …}): people
+        WhatsApp has shown the owner, with or without a chat. [] on any failure."""
+        try:
+            resp = await self._post(f"/chat/findContacts/{self.instance}", {"where": {}})
+            if resp.status_code >= 400:
+                log.error("findContacts failed %s: %s", resp.status_code, resp.text[:300])
+                return []
+            data = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            log.error("findContacts error: %s", exc)
+            return []
+        return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
+
+    async def whatsapp_numbers(self, numbers: list[str]) -> Optional[list[dict]]:
+        """Which phone numbers (digits, country code first) are on WhatsApp, as
+        [{number, exists, jid}]. None when the check itself failed, so a caller can tell "not on
+        WhatsApp" from "could not ask"."""
+        try:
+            resp = await self._post(f"/chat/whatsappNumbers/{self.instance}",
+                                    {"numbers": list(numbers)})
+            if resp.status_code >= 400:
+                log.error("whatsappNumbers failed %s: %s", resp.status_code, resp.text[:300])
+                return None
+            data = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            log.error("whatsappNumbers error: %s", exc)
+            return None
+        return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else None
+
+    async def recent_messages(self, remote_jid: str, n: int = 20) -> list[dict]:
+        """The newest `n` stored messages of one chat, as fetch_history records, oldest first.
+        Evolution pages findMessages newest first, so one page of `n` is the tail. A 1:1 is asked
+        both ways (remoteJid and remoteJidAlt), as fetch_history does; a group has no twin."""
+        import asyncio
+
+        wheres = [{"key": {"remoteJid": remote_jid}}]
+        if not remote_jid.endswith("@g.us"):
+            wheres.append({"key": {"remoteJidAlt": remote_jid}})
+        pages = await asyncio.gather(*(self._find_messages(w, page_size=n) for w in wheres))
+        by_id: dict[str, dict] = {}
+        for row in [r for page in pages for r in page]:
+            rid = (row.get("key") or {}).get("id")
+            if not rid:
+                continue
+            rec = history_record(row)
+            by_id[rid] = _merge_copy(by_id[rid], rec) if rid in by_id else rec
+        return sorted(by_id.values(), key=lambda r: r["ts"])[-n:]
+
+    async def _find_messages(self, where: dict, *, page_size: Optional[int] = None) -> list[dict]:
+        """One findMessages page (newest first; `page_size` rows when given, else Evolution's
+        default). Returns [] on any failure so one bad query can't take down the other in
+        fetch_history."""
+        body: dict = {"where": where}
+        if page_size:
+            body["offset"] = int(page_size)
+        try:
+            resp = await self._post(f"/chat/findMessages/{self.instance}", body)
             if resp.status_code >= 400:
                 return []
             data = resp.json()
