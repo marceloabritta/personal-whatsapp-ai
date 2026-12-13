@@ -186,7 +186,11 @@ async def lifespan(app: FastAPI):
     # `store` is the LogStore: review READS its loops/events tables, so without it there is
     # nothing to review and pending_loops would query a table that does not exist.
     reviewer = reaper = None
-    if store is not None and s.review_enabled:
+    if store is not None and s.review_enabled and s.review_mode == "deferred":
+        # No judge call here: his Mac grades what is pending once a day (app/review/cli.py), and
+        # the fix loop's cases are opened there, as each session is handed in.
+        log.info("%s", '{"boot":"session-review-deferred"}')
+    elif store is not None and s.review_enabled:
         from .review import ReviewStore, Reviewer
         from .review.reaper import Reaper
 

@@ -571,10 +571,35 @@ def test_judge_key() -> None:
     check("judge falls back to ANTHROPIC_API_KEY when it is not", fallback.api_key == "sk-ant-prod-x")
 
 
+def test_deferred() -> None:
+    """REVIEW_MODE=deferred: verdicts handed in by seq go through the same normalise and come back
+    marked as unjudged when one is missing; the message handed out is the one Judge would send."""
+    from app.config import Settings
+    from app.review.judge import Judge, PresetJudge
+
+    print("D. deferred review (no API)")
+    s = Settings(ANTHROPIC_API_KEY="sk-ant-prod-x", OWNER_NAME="Marcelo")
+    check("review_mode defaults to api", s.review_mode == "api")
+    pj = PresetJudge({"2": {"verdict": "good", "confidence": "high", "rationale": "fine",
+                            "gaps": [], "proposed_gap": ""}})
+    got = asyncio.run(pj.judge(lines=[], reply_text="ok", seq=2))
+    check("a handed-in verdict is used for its seq", got["verdict"] == "good" and got["error"] is None)
+    check("and costs no tokens", got["input_tokens"] == 0 and got["output_tokens"] == 0)
+    miss = asyncio.run(pj.judge(lines=[], reply_text="ok", seq=3))
+    check("a turn with no verdict is recorded as unjudged", miss["verdict"] == "error" and miss["error"])
+    bad = asyncio.run(PresetJudge({"1": {"verdict": "nonsense", "gaps": "x"}}).judge(
+        lines=[], reply_text=None, seq=1))
+    check("a malformed verdict never raises", bad["verdict"] in ("acceptable", "error"))
+    j = Judge(s)
+    c = j.turn_content(lines=[], reply_text=None, turn_ts=None)
+    check("turn_content renders the silent marker", "stayed silent" in c)
+
+
 def main() -> int:
     test_pure()
     test_sent_files()
     test_judge_key()
+    test_deferred()
     test_baseline()
     asyncio.run(test_postgres())
     print(f"\n{_checks['pass']} passed, {_checks['fail']} failed")
