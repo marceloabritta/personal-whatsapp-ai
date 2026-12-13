@@ -122,13 +122,12 @@ def _report(res: dict, elapsed: float, files: list[str]) -> str:
 
 
 async def run(args) -> int:
-    import anthropic
-
+    from ..reasoning.client import make_client
     from .agent import run_history_agent
 
     settings = _settings(args)
     store, media, closers = await build(settings, args.fake)
-    client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key or None)
+    client = make_client(settings, api_key=settings.anthropic_api_key or None)
     notes: Optional[dict] = json.loads(args.notes) if args.notes else None
     lang: Optional[str] = args.lang
     convo: list[dict] = []

@@ -81,7 +81,8 @@ hours.
 | Setting | Default | |
 |---|---|---|
 | `FIXER_MAX_NEW` / `FIXER_MAX_FIX` | 5 / 3 | investigations / fixes offered per run |
-| `FIXER_LIVE_CHECKS` | 1 | 0 = offline tests only: no API spend, but not end to end |
+| `FIXER_LIVE_CHECKS` | 1 | 0 = offline tests only: not end to end |
+| `FIXER_LIVE_WHERE` | mac | `mac` = the live checks run on this Mac through Claude Code (subscription); `droplet` = on the droplet, on the development API key |
 | `FIXER_DEPLOY` | 1 | 0 = stop at a tested, pushed branch; nothing is merged or deployed |
 | `FIXER_STALE_HOURS` | 6 | when a taken case is put back |
 
@@ -91,9 +92,22 @@ dispatcher's `FIX_REPLY_URL`.
 
 ## What bills where
 
-The session runs in the Claude desktop app, on the Claude subscription. The live checks inside
-`ship` run Lisa herself against the real model on the droplet, on the development API key, as
-every live check does.
+The session runs in the Claude desktop app, on the Claude subscription. So do the live checks
+inside `ship`: they run Lisa herself on this Mac, with the live container's environment (read
+over ssh, kept in memory, never written down) and `LLM_PROVIDER=claude-code`, which sends every
+model request through `claude -p` (`Lisa flow/app/reasoning/claude_code.py`). No API key goes
+in, and that client refuses to exist without `LISA_KEY_ROLE=tests`, so production never uses it.
+
+Only two checks still bill the development API key, on the droplet: `live_history.py` (it needs
+the droplet's Postgres) and `live_cache.py` (it measures the API's own prompt cache). One API
+check before a deploy is not required. `FIXER_LIVE_WHERE=droplet` puts every check back on the
+droplet and the API key.
+
+For a development session on any checkout:
+
+    python3 fixer/run.py live live_dates.py [live_busy.py ...]
+
+runs those checks once each, the same way, from the checkout it is run in.
 
 ## Tests
 

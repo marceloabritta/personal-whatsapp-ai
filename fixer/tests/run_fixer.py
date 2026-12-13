@@ -199,6 +199,24 @@ def unit_checks() -> None:
 
     print("\nlive checks")
     check("verdict lines are counted", fx.parse_gate("[PASS] a\n  [PASS] b\n[FAIL] c\nnoise [PASS]") == (2, 1))
+    check("by default the live checks run on the Mac; live_history and live_cache stay on the droplet",
+          fx.split_gates(["live_dates.py", "live_history.py", "live_cache.py"])
+          == (["live_dates.py"], ["live_history.py", "live_cache.py"]))
+    fx.CFG["FIXER_LIVE_WHERE"] = "droplet"
+    check("FIXER_LIVE_WHERE=droplet sends them all to the droplet",
+          fx.split_gates(["live_dates.py", "live_history.py"]) == ([], ["live_dates.py", "live_history.py"]))
+    fx.CFG["FIXER_LIVE_WHERE"] = "mac"
+    runs = []
+
+    def flaky(gate):
+        runs.append(gate)
+        return ("[PASS] a\n[FAIL] b" if len(runs) == 1 else "[PASS] a\n[PASS] b"), "", 0
+    check("a failing gate is run once more", fx._run_gates(["live_x.py"], flaky) == ["live_x 2/2"] and len(runs) == 2)
+    try:
+        fx._run_gates(["live_x.py"], lambda g: ("[FAIL] b", "", 1), tries=1)
+        check("a gate that still fails stops the ship", False)
+    except fx.Stop as stop:
+        check("a gate that still fails stops the ship", "live_x 0/1" in stop.detail, stop.detail)
     pick = fx.pick_gates
     check("a change to her reply path gets the plan's checks, and the date check always",
           pick({"gates": ["live_nope", "live_busy"]}, REPO, ["Lisa flow/app/thing.py"]) == ["live_busy.py", "live_dates.py"])

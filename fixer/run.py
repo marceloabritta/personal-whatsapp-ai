@@ -19,6 +19,7 @@ must not depend on the session's judgment:
     run.py release <id> --error ..             put a case back for the next run
     run.py judge-pull                         REVIEW_MODE=deferred: the sessions to grade
     run.py judge-submit <loop_id>             hand in one session's verdicts
+    run.py live <live_x.py ...>               run live checks on this checkout (development)
 
 Each prints one JSON object. Exit 0 means done; anything else means not done, and the object
 says why.
@@ -63,7 +64,8 @@ def _load_config() -> dict:
         "FIXER_IMAGE": "evolution-lisa",
         "FIXER_MAX_NEW": "5",          # investigations offered per run
         "FIXER_MAX_FIX": "3",          # fixes offered per run
-        "FIXER_LIVE_CHECKS": "1",      # "0" = offline tests only (no API spend, not end to end)
+        "FIXER_LIVE_CHECKS": "1",      # "0" = offline tests only (not end to end)
+        "FIXER_LIVE_WHERE": "mac",     # "mac" = through Claude Code on the subscription; "droplet" = API tests key
         "FIXER_DEPLOY": "1",           # "0" = stop at a tested, pushed branch
         "FIXER_STALE_HOURS": "6",      # a case taken this long ago and never handed in is put back
     }
@@ -399,10 +401,68 @@ def parse_gate(output: str) -> tuple[int, int]:
     return passed, failed
 
 
-def live_checks(case_id: int, wt: Path, gates: list[str]) -> str:
-    """Run the named live checks on the droplet, against the real model, with this tree mounted
-    over the running image. A check that fails is run once more: the model varies."""
-    remote_dir = f"/tmp/fix-case-{case_id}"
+# Live checks that stay on the droplet whatever FIXER_LIVE_WHERE says: live_history needs the
+# droplet's Postgres, and live_cache measures the API's own prompt cache.
+DROPLET_ONLY = ("live_history.py", "live_cache.py")
+# The container's own process variables, never carried to the Mac.
+_ENV_SKIP = ("PATH", "HOSTNAME", "HOME", "PWD", "TERM", "LANG", "GPG_KEY", "VIRTUAL_ENV",
+             "SHLVL", "_")
+
+
+def mac_live_env() -> dict:
+    """The environment for a live check on this Mac: the live container's (read over ssh, kept in
+    memory, never written down), then Claude Code in place of the API. No API key goes in, so
+    nothing can bill one; tests/live_key.py and app/reasoning/claude_code.py both check the role."""
+    p = sh([*_ssh(), f"docker exec {shlex.quote(CFG['FIXER_CONTAINER'])} env"], timeout=60)
+    live = {}
+    for line in p.stdout.splitlines():
+        k, sep, v = line.partition("=")
+        if sep and k and k not in _ENV_SKIP and not k.startswith("PYTHON"):
+            live[k] = v
+    import shutil
+
+    claude = (os.environ.get("CLAUDE_CODE_BIN") or shutil.which("claude")
+              or str(Path.home() / ".local" / "bin" / "claude"))
+    return {**os.environ, **live, "LLM_PROVIDER": "claude-code", "LISA_KEY_ROLE": "tests",
+            "ANTHROPIC_API_KEY": "", "REVIEW_ANTHROPIC_API_KEY": "", "CLAUDE_CODE_BIN": claude}
+
+
+def _run_gates(gates: list[str], run_one, tries: int = 2) -> list[str]:
+    """Each gate through run_one(gate) -> (stdout, stderr, rc). A failing one is run again up to
+    `tries` times in all: the model varies. Raises Stop on the first that still fails."""
+    notes = []
+    for gate in gates:
+        best = None
+        for _ in range(tries):
+            out, err, rc = run_one(gate)
+            ok, bad = parse_gate(out)
+            failing = "; ".join(ln.strip()[7:90] for ln in out.splitlines() if ln.strip().startswith("[FAIL]"))
+            best = (ok, bad, rc, failing or (out[-200:] + err[-200:]).strip())
+            if bad == 0 and ok > 0 and rc == 0:
+                break
+        ok, bad, rc, tail = best
+        name = gate.removesuffix(".py")
+        if bad or not ok or rc != 0:
+            times = ", twice" if tries > 1 else ""
+            why = f"{name} {ok}/{ok + bad}{times} ({tail[:160]})" if ok + bad else f"{name} did not run: {tail[-160:]}"
+            raise Stop("the live checks", why)
+        notes.append(f"{name} {ok}/{ok}")
+    return notes
+
+
+def _mac_gates(wt: Path, gates: list[str], tries: int = 2) -> list[str]:
+    env = mac_live_env()
+
+    def one(gate: str) -> tuple[str, str, int]:
+        p = sh([str(VENV_PY), f"tests/{gate}"], cwd=wt / "Lisa flow", env=env, check=False, timeout=2400)
+        return p.stdout, p.stderr, p.returncode
+
+    return _run_gates(gates, one, tries)
+
+
+def _droplet_gates(tag: str, wt: Path, gates: list[str], tries: int = 2) -> list[str]:
+    """On the droplet, against the API's tests key, with this tree mounted over the running image."""
+    remote_dir = f"/tmp/{tag}"
     host = CFG["FIXER_SSH_HOST"]
     tar = subprocess.Popen(["tar", "-c", "--no-xattrs", "--exclude", "__pycache__",
                             "Lisa flow/app", "Lisa flow/tests"], cwd=wt, stdout=subprocess.PIPE,
@@ -414,29 +474,39 @@ def live_checks(case_id: int, wt: Path, gates: list[str]) -> str:
     if up.returncode != 0:
         raise Stop("the live checks", f"could not copy the change to the droplet: {up.stderr[-200:]}")
     script = (HERE / "remote" / "live-check.sh").read_text()
-    notes = []
+
+    def one(gate: str) -> tuple[str, str, int]:
+        p = subprocess.run(
+            ["ssh", "-o", "BatchMode=yes", host, "bash", "-s", "--", remote_dir,
+             CFG["FIXER_CONTAINER"], CFG["FIXER_IMAGE"], gate],
+            input=script, capture_output=True, text=True, timeout=2400)
+        return p.stdout, p.stderr, p.returncode
+
     try:
-        for gate in gates:
-            best = None
-            for _ in range(2):
-                p = subprocess.run(
-                    ["ssh", "-o", "BatchMode=yes", host, "bash", "-s", "--", remote_dir,
-                     CFG["FIXER_CONTAINER"], CFG["FIXER_IMAGE"], gate],
-                    input=script, capture_output=True, text=True, timeout=2400)
-                ok, bad = parse_gate(p.stdout)
-                failing = "; ".join(ln.strip()[7:90] for ln in p.stdout.splitlines() if ln.strip().startswith("[FAIL]"))
-                best = (ok, bad, p.returncode, failing or (p.stdout[-200:] + p.stderr[-200:]).strip())
-                if bad == 0 and ok > 0 and p.returncode == 0:
-                    break
-            ok, bad, rc, tail = best
-            name = gate.removesuffix(".py")
-            if bad or not ok or rc != 0:
-                why = f"{name} {ok}/{ok + bad}, twice ({tail[:160]})" if ok + bad else f"{name} did not run: {tail[-160:]}"
-                raise Stop("the live checks", why)
-            notes.append(f"{name} {ok}/{ok}")
+        return _run_gates(gates, one, tries)
     finally:
         subprocess.run(["ssh", "-o", "BatchMode=yes", host, f"rm -rf {remote_dir}"],
                        capture_output=True, timeout=120)
+
+
+def split_gates(gates: list[str]) -> tuple[list[str], list[str]]:
+    """(on the Mac, on the droplet), by FIXER_LIVE_WHERE and DROPLET_ONLY."""
+    if CFG["FIXER_LIVE_WHERE"] == "droplet":
+        return [], list(gates)
+    return ([g for g in gates if g not in DROPLET_ONLY], [g for g in gates if g in DROPLET_ONLY])
+
+
+def live_checks(case_id: int, wt: Path, gates: list[str]) -> str:
+    """Run the named live checks against the real model. By default on this Mac, through Claude
+    Code on the subscription (no API spend); the ones in DROPLET_ONLY, or all of them with
+    FIXER_LIVE_WHERE=droplet, on the droplet against the tests key. A check that fails is run
+    once more: the model varies."""
+    on_mac, on_droplet = split_gates(gates)
+    notes = []
+    if on_mac:
+        notes += _mac_gates(wt, on_mac)
+    if on_droplet:
+        notes += _droplet_gates(f"fix-case-{case_id}", wt, on_droplet)
     return ", ".join(notes)
 
 
@@ -939,6 +1009,28 @@ def cmd_judge_submit(args: argparse.Namespace) -> dict:
     return out
 
 
+def cmd_live(args: argparse.Namespace) -> dict:
+    """Development: run the named live checks on the checkout this is run from (else FIXER_REPO),
+    once each, where live_checks would run them. Nothing is committed, pushed or deployed."""
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    wt = Path(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else REPO
+    have = {t.name for t in (wt / "Lisa flow" / "tests").glob("live_*.py")} - {"live_key.py"}
+    gates = [g if g.endswith(".py") else f"{g}.py" for g in args.tests]
+    unknown = [g for g in gates if g not in have]
+    if unknown:
+        return {"ok": False, "error": f"no such live check in {wt}: {', '.join(unknown)}"}
+    if not VENV_PY.exists():
+        return {"ok": False, "error": f"no test environment at {VENV_PY}"}
+    on_mac, on_droplet = split_gates(gates)
+    try:
+        notes = (_mac_gates(wt, on_mac, tries=1) if on_mac else []) + (
+            _droplet_gates(f"live-{os.getpid()}", wt, on_droplet, tries=1) if on_droplet else [])
+    except Stop as stop:
+        return {"ok": False, "checkout": str(wt), "error": stop.detail}
+    return {"ok": True, "checkout": str(wt), "mac": on_mac, "droplet": on_droplet,
+            "result": ", ".join(notes)}
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="run.py", description="The fix loop's tool on the Mac.")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -953,6 +1045,9 @@ def main(argv: list[str]) -> int:
         p = sub.add_parser(name)
         p.add_argument("id", type=int)
         p.set_defaults(fn=fn)
+    p = sub.add_parser("live")
+    p.add_argument("tests", nargs="+")
+    p.set_defaults(fn=cmd_live)
     p = sub.add_parser("undo")
     p.add_argument("id", type=int)
     p.set_defaults(fn=cmd_undo)

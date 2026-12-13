@@ -69,10 +69,10 @@ async def run_history_agent(
     own = None
     try:
         if client is None:
-            import anthropic
+            from ..reasoning.client import make_client
 
-            own = client = anthropic.AsyncAnthropic(
-                api_key=getattr(settings, "anthropic_api_key", None) or None)
+            own = client = make_client(
+                settings, api_key=getattr(settings, "anthropic_api_key", None) or None)
         loop.client = client
         result = await loop.run(convo)
     except Exception as exc:  # never raises: the skill gets a silent, logged failure
