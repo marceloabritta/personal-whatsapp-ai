@@ -41,7 +41,7 @@ She answers on Marcelo's own WhatsApp number when he tags her (`@lisa ...`), in 
 
 # Keeping the live checks cheap
 
-Every `live_*.py` bills the development API key, and those checks are most of what Lisa's development costs. When you list `gates` in a plan, name only the one or two live checks that cover the area you changed, never all of them, and never `live_history.py` unless the change touches `app/history/`. The offline `run_*.py` tests are free: lean on them. When `ship` fails on a live check, fix the change and hand it in again; do not run the live checks by hand to look around.
+The live checks run on this Mac through Claude Code, on the subscription; only `live_history.py` and `live_cache.py` still run on the server and bill the development API key. They are still slow, so when you list `gates` in a plan, name only the one or two live checks that cover the area you changed, never all of them, and never `live_history.py` unless the change touches `app/history/`. The offline `run_*.py` tests are free: lean on them. When `ship` fails on a live check, fix the change and hand it in again; do not run the live checks by hand to look around.
 
 # Taking a fix back
 
@@ -106,7 +106,7 @@ For the other kinds nothing is sent; fill the three briefly for the record. Put 
 
        python3 ~/.lisa-fixer/app/run.py ship <id> --summary "<one sentence, at most 160 characters: what she now does differently>" --review "<the second reader's verdict, one sentence>"
 
-   Add `--prompt-changed` if the text of her prompt changed. `ship` checks the scope, looks for contact data, runs every offline test, commits, runs the live checks on the server against the real model, merges the branch into main, deploys it to production under a rollback tag, and reports. All of it can take twenty minutes: start it and wait for it, and do not interrupt it. If it refuses, it says at which step: correct the change and run it again.
+   Add `--prompt-changed` if the text of her prompt changed. `ship` checks the scope, looks for contact data, runs every offline test, commits, runs the live checks against the real model (on this Mac, through Claude Code), merges the branch into main, deploys it to production under a rollback tag, and reports. All of it can take twenty minutes: start it and wait for it, and do not interrupt it. If it refuses, it says at which step: correct the change and run it again.
 
    If its answer has `"final": true`, the change reached main but could not go live. The tool has already put production and main back and closed the case as failed. Do not hand it in again and do not try to repair the deploy.
 

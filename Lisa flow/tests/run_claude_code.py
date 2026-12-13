@@ -200,7 +200,7 @@ async def p3_history() -> None:
     check("the second run carries the call and its result",
           "[called tool list_chats" in second["stdin"] and "[result of tool call toolu_cc_" in second["stdin"]
           and "120363000000000002@g.us" in second["stdin"])
-    check("history runs on its own model", arg(first["argv"], "--model") == "claude-opus-5-5")
+    check("history runs on its own model", arg(first["argv"], "--model") == "claude-sonnet-5-5")
 
     argv, stdin, wrapped_ = build_command("claude", {
         "model": "m", "system": "s", "tool_choice": {"type": "none"},

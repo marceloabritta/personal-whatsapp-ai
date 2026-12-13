@@ -67,9 +67,9 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
 JUDGE_MODEL = "claude-sonnet-5-5"
-# USD per million tokens. The agent's prices are Opus 5.5's; a cache write is priced at 1.25x input.
+# USD per million tokens. The agent's prices are Sonnet 5.5's; a cache write is priced at 1.25x input.
 # `usage.input` is everything sent (cache reads and writes included); see cost().
-AGENT_PRICES = {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.0}
+AGENT_PRICES = {"input": 2.0, "output": 10.0, "cache_read": 0.10, "cache_write": 2.5}
 JUDGE_PRICES = {"input": 2.0, "output": 10.0, "cache_read": 0.20, "cache_write": 2.5}
 
 NOT_FOUND = "<not_found>"

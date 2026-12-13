@@ -11,8 +11,8 @@ EvolutionHistoryMedia over EVOLUTION_* and the transcription service. --fake use
 dataset in fake.py instead, with no database and no Evolution. Files the agent picks are LISTED,
 never sent. The trace shows each tool call's input and timing, never what it returned.
 
-Cost is estimated at Claude Opus 5.5 prices: $4/M input, $20/M output, $0.20/M cache reads,
-$5/M cache writes (5-minute entries)."""
+Cost is estimated at Claude Sonnet 5.5 prices: $2/M input, $10/M output, $0.10/M cache reads,
+$2.50/M cache writes (5-minute entries)."""
 from __future__ import annotations
 
 import argparse
@@ -22,7 +22,7 @@ import sys
 import time
 from typing import Any, Optional
 
-PRICES = {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.0}  # $ per million
+PRICES = {"input": 2.0, "output": 10.0, "cache_read": 0.10, "cache_write": 2.5}  # $ per million
 
 
 def cost_of(usage: dict) -> float:

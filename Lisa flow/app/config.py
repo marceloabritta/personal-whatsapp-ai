@@ -244,7 +244,7 @@ class Settings(BaseSettings):
     # A read-only role for the skill's queries, when one exists. Unset = DATABASE_URL, with every
     # query in a read-only transaction.
     history_database_url: str | None = None
-    history_model: str = "claude-opus-5-5"
+    history_model: str = "claude-sonnet-5-5"
     history_effort: str = "medium"
     # One turn's budget. Most questions take ~4 calls and ~20 s; the hard ones (several clues, no
     # literal match) needed ~40 calls and ~150 s in the 2026-11-16 eval, and at 25 / 90 s they ran out

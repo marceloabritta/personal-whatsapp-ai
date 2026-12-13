@@ -72,7 +72,7 @@ def usage(i=100, o=40, cr=0, cw=0, iterations=None):
                            cache_creation_input_tokens=cw, iterations=iterations)
 
 
-def resp(content, stop="tool_use", u=None, model="claude-opus-5-5", rid="req_test"):
+def resp(content, stop="tool_use", u=None, model="claude-sonnet-5-5", rid="req_test"):
     r = SimpleNamespace(content=list(content), stop_reason=stop, usage=u or usage(), model=model,
                         stop_details=None)
     r._request_id = rid
@@ -398,10 +398,10 @@ async def p5_parallel():
     check("usage summed over hops, cache counted",
           res["usage"] == {"input": 50 + 4000 + 20 + 4000 + 900, "output": 90, "cache_read": 4000,
                            "cache_write": 4900}, str(res["usage"]))
-    check("model and request id", res["model"] == "claude-opus-5-5" and res["provider_request_id"] == "req_last")
+    check("model and request id", res["model"] == "claude-sonnet-5-5" and res["provider_request_id"] == "req_last")
     check("one event per call", len(events) == 3 and [e["tool"] for e in res["tool_calls"]] ==
           [e["tool"] for e in events])
-    check("model and limits", req1["model"] == "claude-opus-5-5" and req1["max_tokens"] >= 8000)
+    check("model and limits", req1["model"] == "claude-sonnet-5-5" and req1["max_tokens"] >= 8000)
     check("adaptive thinking, effort from settings",
           req1["thinking"] == {"type": "adaptive"} and req1["output_config"]["effort"] == "medium")
     check("enforced JSON on every hop", req1["output_config"]["format"] == {
@@ -557,7 +557,7 @@ async def p9_stops():
     res, client, *_ = await turn([answer("x")], convo=[{"role": "assistant", "content": "hi"}])
     check("no question to answer → no call", res["stop_reason"] == "no_question" and not client.requests)
 
-    fb = resp([SimpleNamespace(type="fallback", **{"from": {"model": "claude-opus-5-5"}},
+    fb = resp([SimpleNamespace(type="fallback", **{"from": {"model": "claude-sonnet-5-5"}},
                                to={"model": "claude-opus-4-8"}), blk_text(json.dumps({
                                    "reasoning": "r", "state": "close", "message": "via fallback",
                                    "lang": "en", "files": [], "notes": {}}))],
