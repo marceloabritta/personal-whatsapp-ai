@@ -236,7 +236,7 @@ services:
       # A pass reads Evolution's whole "Message" table (no index on time or type): ~0.5 s.
       HISTORY_VOICE_INTERVAL_SECONDS: "120"
       HISTORY_ENABLED: "true"
-      HISTORY_MODEL: claude-opus-5-5
+      HISTORY_MODEL: claude-sonnet-5-5
       HISTORY_EFFORT: medium
     networks:
       - evolution-net

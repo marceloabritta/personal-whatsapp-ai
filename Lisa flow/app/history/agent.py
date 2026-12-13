@@ -2,7 +2,7 @@
 the skill codes against; types.AgentResult is what it returns.
 
 A manual client-tool loop on AsyncAnthropic, one request per hop:
-  - claude-opus-5-5 with adaptive thinking (it cannot be turned off) and effort from settings;
+  - settings.history_model (claude-sonnet-5-5) with adaptive thinking and effort from settings;
     the custom tools are strict; the answer is enforced JSON (output_config.format). The two
     compose in one request, so the turn that stops calling tools IS the answer.
   - A hop that calls tools has them all run at once, and every tool_result goes back in ONE user
@@ -103,7 +103,7 @@ class _Loop:
         self.session_lang = session_lang
         self.now_ts = float(now_ts if now_ts is not None else time.time())
         self.on_event = on_event
-        self.model = getattr(s, "history_model", None) or "claude-opus-5-5"
+        self.model = getattr(s, "history_model", None) or "claude-sonnet-5-5"
         effort = getattr(s, "history_effort", None) or "medium"
         self.effort = effort if effort in _EFFORTS else "medium"
         self.max_calls = max(1, int(getattr(s, "history_max_tool_calls", 25) or 25))

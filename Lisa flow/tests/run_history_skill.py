@@ -216,7 +216,7 @@ class FakeAgent:
                "lang": "pt", "reasoning": "two chats matched", "files": [],
                "notes": {"turn": len(self.calls)}, "usage": {"input": 10, "output": 5},
                "tool_calls": [{"tool": "search", "args": {"terms": ["feira"]}, "n": 2, "ms": 5}],
-               "stop_reason": "end_turn", "error_category": "none", "model": "claude-opus-5-5",
+               "stop_reason": "end_turn", "error_category": "none", "model": "claude-sonnet-5-5",
                "provider_request_id": "req_hist"}
         out.update({k: v for k, v in step.items() if not k.startswith("_")})
         return out
@@ -619,7 +619,7 @@ async def h5_graph() -> None:
         check("a reasoning record like any reason pass, without tool results",
               reason_ev and reason_ev[-1].get("tools") == [{"tool": "search", "args": {"terms": ["feira"]},
                                                            "n": 2, "ms": 5}]
-              and reason_ev[-1].get("model") == "claude-opus-5-5"
+              and reason_ev[-1].get("model") == "claude-sonnet-5-5"
               and reason_ev[-1].get("message") == "Foi no grupo da feira, com o Contato A.")
         hist_ev = c.events("history")
         check("each agent event is traced under the loop, its own keys cannot move it",
@@ -627,7 +627,7 @@ async def h5_graph() -> None:
               and hist_ev[0].get("loop_id") == st.get("loop_id") and hist_ev[0].get("domain") == "history")
         rec = c.records()[-1]
         check("the activation record carries the agent's usage and model",
-              rec.get("model") == "claude-opus-5-5" and rec.get("input_tokens") == 10
+              rec.get("model") == "claude-sonnet-5-5" and rec.get("input_tokens") == 10
               and rec.get("provider_request_id") == "req_hist" and rec.get("state") == "keep_listening")
         check("...and nothing about files on a turn without any", "files_sent" not in rec)
 

@@ -10,6 +10,6 @@ That runs the check from this checkout with the live container's env and `LLM_PR
 
 - Run the offline tests (`Lisa flow/tests/run_*.py`) first and as often as you like. They use no model and cost nothing.
 - Run a `live_*.py` only for the area you changed, once, after the offline tests pass. Never run the whole set of live checks to look around, and never in a loop.
-- `live_history.py` runs the history agent on Opus against the API key: run it only when `app/history/` changed.
+- `live_history.py` runs the history agent (Sonnet 5.5) against the API key: run it only when `app/history/` changed.
 - Do not add a new live check where an offline test with a scripted model reply (see `run_history_eval.py`) would catch the same thing.
 - The review judge runs on the Mac through the Claude subscription (`REVIEW_MODE=deferred`, see `fixer/`). Do not move it back to the API.
