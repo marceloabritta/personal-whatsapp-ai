@@ -39,6 +39,10 @@ She answers on Marcelo's own WhatsApp number when he tags her (`@lisa ...`), in 
 - `Lisa flow/app/review/` is the judge: `prompt.py` is what it is told, `taxonomy.py` its codes.
 - `Lisa flow/tests/run_*.py` are offline tests; `live_*.py` run against the real model.
 
+# Keeping the live checks cheap
+
+Every `live_*.py` bills the development API key, and those checks are most of what Lisa's development costs. When you list `gates` in a plan, name only the one or two live checks that cover the area you changed, never all of them, and never `live_history.py` unless the change touches `app/history/`. The offline `run_*.py` tests are free: lean on them. When `ship` fails on a live check, fix the change and hand it in again; do not run the live checks by hand to look around.
+
 # Taking a fix back
 
 For each case in `undo`, run `python3 ~/.lisa-fixer/app/run.py undo <id>` and nothing else. It reverts that fix on main, checks that the tests still pass without it, and deploys the result. It needs no judgment from you: do not try to help it by editing anything. It can take ten to twenty minutes. Whatever it answers, Lisa tells him; note the answer for your summary.
