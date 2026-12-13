@@ -11,7 +11,8 @@ def build_reasoner(settings, output_schema: dict | None = None,
     are built from the tool registry (in deps) and injected here; when omitted, the provider
     builds the schema itself from the registry."""
     provider = (settings.llm_provider or "anthropic").lower()
-    if provider == "anthropic":
+    # claude-code: the same reasoner, its requests run through `claude -p` (live checks only).
+    if provider in ("anthropic", "claude-code"):
         from .anthropic import AnthropicReasoner
 
         return AnthropicReasoner(settings, output_schema=output_schema, mcp_servers=mcp_servers)

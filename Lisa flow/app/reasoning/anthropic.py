@@ -85,9 +85,9 @@ class AnthropicReasoner:
 
     def _client_or_make(self):
         if self._client is None:
-            import anthropic
+            from .client import make_client
 
-            self._client = anthropic.AsyncAnthropic(api_key=self.s.anthropic_api_key)
+            self._client = make_client(self.s, api_key=self.s.anthropic_api_key)
         return self._client
 
     async def respond(
