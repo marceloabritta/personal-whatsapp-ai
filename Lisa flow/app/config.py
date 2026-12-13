@@ -202,6 +202,10 @@ class Settings(BaseSettings):
     review_enabled: bool = False
     review_scope_version: str = ""      # only review loops with this prompt_version ("" = all)
     review_judge_version: str = "v10"   # the rubric's identity; bump to re-score history
+    # "api": the reaper grades each session as it closes, with review_model on the API key.
+    # "deferred": no judge call on the droplet; the daily Claude Code session on his Mac grades
+    # what is pending (app/review/cli.py, fixer/judge-prompt.md), on the Claude subscription.
+    review_mode: str = "api"
     review_model: str = "claude-opus-4-8"   # NOT claude_model — a model judging itself favours it
     # The judge bills to its own Anthropic key, so the Console shows what grading production costs
     # apart from production itself. Unset = the judge falls back to ANTHROPIC_API_KEY.

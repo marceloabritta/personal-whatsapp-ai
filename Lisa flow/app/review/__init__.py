@@ -14,14 +14,14 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from .judge import Judge
+from .judge import Judge, PresetJudge
 from .store import ReviewStore
 from .taxonomy import DEFAULT_TASK_CLASS
 from .timing import Turn, score_timing
 
 log = logging.getLogger("mary.review")
 
-__all__ = ["Reviewer", "ReviewStore", "Judge"]
+__all__ = ["Reviewer", "ReviewStore", "Judge", "PresetJudge"]
 
 
 class Reviewer:
@@ -78,7 +78,7 @@ class Reviewer:
         async with self._sem:
             verdict = await self.judge.judge(
                 lines=turn["lines"], reply_text=turn["reply_text"], turn_ts=turn["ts"],
-                files=turn.get("files"),
+                files=turn.get("files"), seq=turn["seq"],
             )
 
         # Timing is scored even when the judge failed — the clock does not depend on the model.

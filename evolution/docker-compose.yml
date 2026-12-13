@@ -184,6 +184,10 @@ services:
       # writes only its own tables; nothing in the reply path awaits it. Scoped to the current
       # prompt_version so it never re-grades turns from code that no longer exists.
       REVIEW_ENABLED: "true"
+      # "deferred": no judge call here, so no API spend. His Mac's daily Claude Code run grades
+      # what closed since (fixer/task-prompt.md, `run.py judge-pull`), on the Claude subscription.
+      # "api" grades each session as it closes, with REVIEW_MODEL, as before.
+      REVIEW_MODE: deferred
       REVIEW_SCOPE_VERSION: "2026-12-11-booking"
       REVIEW_JUDGE_VERSION: "v10"
       REVIEW_MODEL: claude-opus-4-8

@@ -17,6 +17,8 @@ must not depend on the session's judgment:
     run.py undo <id>               take a fix that went live back out: revert it on main, deploy
     run.py fail <id> --step .. --detail ..     give an approved case up, and say why
     run.py release <id> --error ..             put a case back for the next run
+    run.py judge-pull                         REVIEW_MODE=deferred: the sessions to grade
+    run.py judge-submit <loop_id>             hand in one session's verdicts
 
 Each prints one JSON object. Exit 0 means done; anything else means not done, and the object
 says why.
@@ -866,10 +868,87 @@ def cmd_release(args: argparse.Namespace) -> dict:
     return {"ok": bool(out.get("ok")), "status": out.get("status")}
 
 
+# ── the judge, when REVIEW_MODE=deferred ────────────────────────────────────────
+JUDGE_DIR = STATE / "judge"
+
+
+def review_cli(*args: str, stdin: Optional[dict] = None, timeout: float = 300) -> dict:
+    """One call to `app.review.cli` inside the Lisa container. The answer is the last line."""
+    remote = "docker exec -i {c} python -m app.review.cli {a}".format(
+        c=shlex.quote(CFG["FIXER_CONTAINER"]), a=" ".join(shlex.quote(a) for a in args))
+    p = sh([*_ssh(), remote], stdin=json.dumps(stdin if stdin is not None else {}, default=str),
+           timeout=timeout, check=False)
+    lines = [ln for ln in p.stdout.strip().splitlines() if ln.startswith("{")]
+    if not lines:
+        raise RuntimeError(f"review {args[0]}: no answer (exit {p.returncode}): {p.stderr[-300:]}")
+    return json.loads(lines[-1])
+
+
+def _safe(loop_id: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", loop_id)[:120]
+
+
+def cmd_judge_pull(args: argparse.Namespace) -> dict:
+    """Lay out the sessions waiting for a verdict: the judge's instructions once, one file per
+    session with the message for each turn, and where to write the verdicts."""
+    got = review_cli("pending", str(args.max))
+    if not got.get("ok"):
+        return got
+    if not got.get("enabled") or got.get("mode") != "deferred":
+        return {"ok": True, "loops": [], "note": "Deferred review is off on the droplet. Nothing to grade."}
+    JUDGE_DIR.mkdir(parents=True, exist_ok=True)
+    (JUDGE_DIR / "verdicts").mkdir(exist_ok=True)
+    (JUDGE_DIR / "system.md").write_text(got["system"])
+    (JUDGE_DIR / "schema.json").write_text(json.dumps(got["schema"], indent=1))
+    loops = []
+    for lp in got.get("loops") or []:
+        name = _safe(lp["loop_id"])
+        f = JUDGE_DIR / f"session-{name}.json"
+        f.write_text(json.dumps(lp, indent=1, ensure_ascii=False))
+        loops.append({"loop_id": lp["loop_id"], "turns": [t["seq"] for t in lp["turns"]],
+                      "file": str(f), "write_verdicts_to": str(JUDGE_DIR / "verdicts" / f"{name}.json")})
+    log("judge pulled", loops=len(loops), judge_version=got.get("judge_version"))
+    return {"ok": True, "judge_version": got.get("judge_version"),
+            "instructions": str(JUDGE_DIR / "system.md"), "schema": str(JUDGE_DIR / "schema.json"),
+            "loops": loops}
+
+
+def cmd_judge_submit(args: argparse.Namespace) -> dict:
+    """Hand in one session's verdicts: {"<seq>": {verdict, confidence, rationale, ...}, ...}."""
+    f = JUDGE_DIR / "verdicts" / f"{_safe(args.loop_id)}.json"
+    if not f.exists():
+        return {"ok": False, "error": f"no verdicts file at {f}"}
+    try:
+        verdicts = json.loads(f.read_text())
+    except ValueError as exc:
+        return {"ok": False, "error": f"verdicts file is not JSON: {exc}"}
+    if not isinstance(verdicts, dict) or not verdicts:
+        return {"ok": False, "error": 'verdicts must be an object {"<seq>": {...}}'}
+    session = JUDGE_DIR / f"session-{_safe(args.loop_id)}.json"
+    if session.exists():
+        want = {str(t["seq"]) for t in json.loads(session.read_text()).get("turns") or []}
+        missing = sorted(want - set(verdicts), key=lambda x: int(x) if x.isdigit() else 0)
+        if missing:
+            return {"ok": False, "error": f"no verdict for turn(s) {', '.join(missing)}"}
+    out = review_cli("submit", stdin={"loop_id": args.loop_id, "verdicts": verdicts,
+                                      "model": "claude-code"})
+    if out.get("ok"):
+        f.unlink(missing_ok=True)
+        session.unlink(missing_ok=True)
+    log("judge submitted", loop_id=args.loop_id, ok=out.get("ok"), bad=out.get("bad"))
+    return out
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="run.py", description="The fix loop's tool on the Mac.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("pull").set_defaults(fn=cmd_pull)
+    p = sub.add_parser("judge-pull")
+    p.add_argument("--max", type=int, default=20)
+    p.set_defaults(fn=cmd_judge_pull)
+    p = sub.add_parser("judge-submit")
+    p.add_argument("loop_id")
+    p.set_defaults(fn=cmd_judge_submit)
     for name, fn in (("investigate", cmd_investigate), ("plan", cmd_plan), ("fix", cmd_fix)):
         p = sub.add_parser(name)
         p.add_argument("id", type=int)

@@ -5,6 +5,11 @@ Once a day a scheduled task in the Claude desktop app starts an ordinary Claude 
 which shows in the app's sidebar and can be opened and steered like any other. It does the two
 jobs that need a coding agent:
 
+0. **Grade** the sessions that closed since the last run, when `REVIEW_MODE=deferred` on the
+   droplet: the server makes no judge call, so the judge's API spend becomes subscription use.
+   `judge-pull` lays out the judge's instructions and each turn's message, exactly as the API
+   path builds them; the session writes a verdict per turn and `judge-submit` stores it through
+   the same review code. A session with a mistake becomes a case for step 1 in the same run.
 1. **Investigate** each new case and hand in a plan: issue, diagnosis, fix. Lisa sends it to
    his chat with himself.
 2. **Fix** each plan he answered with "fix it": a checkout of its own, a test that reproduces
@@ -54,6 +59,8 @@ next launch.
 
 ## The commands
 
+    python3 ~/.lisa-fixer/app/run.py judge-pull [--max 20]
+    python3 ~/.lisa-fixer/app/run.py judge-submit <loop_id>
     python3 ~/.lisa-fixer/app/run.py pull
     python3 ~/.lisa-fixer/app/run.py investigate <id>
     python3 ~/.lisa-fixer/app/run.py plan <id>
