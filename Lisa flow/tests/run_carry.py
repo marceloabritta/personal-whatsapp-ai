@@ -473,6 +473,17 @@ def unit_checks() -> None:
     check("'muda pra 16h' stays a correction on a change card",
           classify_confirmation("muda pra 16h", "update") == "other")
     check("'não agenda' is no yes", classify_confirmation("não agenda", "create") != "yes")
+    # Case 38: "save it" under a transcription card ("... Save it?") read as a correction, the
+    # model re-proposed the same card, the repeat guard held it, and nothing was saved.
+    check("'save it' is a yes to a transcription card", classify_confirmation("save it", "enroll") == "yes")
+    check("'salva' is a yes to a transcription card", classify_confirmation("salva", "enroll") == "yes")
+    check("'registra' is a yes to a transcription card", classify_confirmation("registra", "enroll") == "yes")
+    check("'apply it' is a yes to a transcription card", classify_confirmation("apply it", "enroll") == "yes")
+    check("'remove' is a yes to a transcription removal card", classify_confirmation("remove", "remove") == "yes")
+    check("'limpa' is a yes to a transcription removal card", classify_confirmation("limpa", "remove") == "yes")
+    check("...'save it' is still no yes to a booking card", classify_confirmation("save it", "create") != "yes")
+    check("...nor with the card unknown", classify_confirmation("save it") == "other")
+    check("'não salva' is no yes to a transcription card", classify_confirmation("não salva", "enroll") != "yes")
 
 
 async def main() -> None:

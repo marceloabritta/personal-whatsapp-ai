@@ -104,6 +104,13 @@ _PROCEED_WORDS = {
     "save_place": {"salvar", "salva", "salve", "save"},
     "remove_place": {"remover", "remove", "remova", "apagar", "apaga", "apague", "excluir",
                      "exclui", "exclua", "deletar", "deleta", "delete"},
+    # Setup's transcription cards ask "Save it?" / "Salvo?", "Register it?" / "Registro?",
+    # "Apply it?" / "Aplico?", and "Remove …?" / "Clear …?". Without these, "save it" read as a
+    # correction, the same card was re-proposed and the repeat guard held it: nothing saved.
+    # "remove" is a verb only setup uses (calendar's is "delete", places' "remove_place").
+    "enroll": {"salvar", "salva", "salve", "save", "registrar", "registra", "registre", "register",
+               "aplicar", "aplica", "aplique", "apply"},
+    "remove": {"remover", "remove", "remova", "limpar", "limpa", "limpe", "clear"},
 }
 # Declining a proposal. Deliberately NARROW: a word only belongs here if it cannot also mean
 # "yes" to the question being asked. "cancela" is the sharpest example and is excluded — on a
