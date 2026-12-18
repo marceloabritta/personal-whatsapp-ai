@@ -6,7 +6,7 @@ the desk that writes to the bank and to him (`desk`).
 The model says what it worked out. Code decides whether that is enough to ask the bank:
 
   - the key must be a pix key at all, and must be WRITTEN in what she read (the chat, his answer),
-    or be a key he has paid from that chat before. A key she saw only in a picture, or half
+    or be on that person's contact card, or be a key he has paid from that chat before. A key she saw only in a picture, or half
     remembered, becomes a question to him instead of a request to the bank.
   - the amount must be plain digits, unless a copia-e-cola code carries its own.
 
@@ -49,6 +49,15 @@ def _ok(summary: str, **data) -> ActionResult:
     return {"ok": True, "summary": summary, "data": data or {}}
 
 
+def card_keys(directory, origin: dict) -> list:
+    """The pix keys on the contact card of the person a one-to-one chat is with."""
+    if directory is None or not origin or origin.get("self") or origin.get("kind") == "group" \
+            or not origin.get("phone"):
+        return []
+    card = directory.chat_partner(origin["phone"])
+    return list((card or {}).get("pix") or [])
+
+
 class PayService:
     """Local tool handler for the `pay` domain."""
 
@@ -56,6 +65,7 @@ class PayService:
         self.s = settings
         self.payments = None   # pay.store.Payments, attached in deps
         self.desk = None       # pay.desk.PayDesk, attached in deps
+        self.directory = None  # the address book, attached in deps when contacts are on
 
     async def run(self, verb: str, inputs: dict) -> ActionResult:
         if self.payments is None or self.desk is None:
@@ -142,6 +152,7 @@ class PayService:
 
         said = "\n".join(t for t in (inputs.get("_said"), (record or {}).get("excerpt")) if t)
         known = [k["pix_key"] for k in p.known_keys(origin.get("key"), origin.get("alt_key"))]
+        known += card_keys(self.directory, origin)
         grounded = (bank.key_in_text(key, said)
                     or any(bank.same_key(key, k) for k in known)
                     # The key her own question showed him, on the turn he answers it.
@@ -160,6 +171,7 @@ class PayService:
             await desk.say({"origin": origin, "amount": amount, "lang": lang}, "bank_failed")
             return _ok("The bank's chat could not be reached; he was told, nothing was done.")
         rec = await p.request(origin=origin, amount=amount, pix_key=key, payee=payee, why=why,
+                              note=bank.clean_note(inputs.get("note"), key),
                               loop_id=inputs.get("_loop_id"), lang=lang,
                               bank_msg_id=sent_id or None, text=text, record=record)
         return _ok(f"Asked the bank for a pix of {bank.fmt_brl(amount)}. He confirms it in the "

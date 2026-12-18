@@ -92,6 +92,7 @@ class Contact(TypedDict, total=False):
     emails: list
     phones: list
     company: str
+    pix: list          # pix keys on the card (its custom fields labelled "Pix")
     source: str
     preferred: Optional[str]
     used_at: Optional[int]
@@ -673,6 +674,42 @@ class Directory:
             await self.store.enqueue(job)
         else:  # no durable tier -> no write (a write with no record is not worth making)
             await self._apply_learned(job)
+
+    async def remember_pix(self, resource_name: str, key: str) -> bool:
+        """Put a pix key on a person's Google card, once a payment to it went through. True when
+        the card holds it afterwards. One attempt: a key that is not saved is still in the
+        payments' own record, and is asked for again at worst."""
+        c = self._contacts.get(resource_name)
+        key = (key or "").strip()
+        if not self._ready or self.people is None or c is None or not key \
+                or c.get("source") != GOOGLE:
+            return False
+        if any(k.lower() == key.lower() for k in c.get("pix") or []):
+            return True
+        return await self._write_pix(self.people.add_pix, resource_name, key)
+
+    async def set_pix(self, resource_name: str, key: str) -> bool:
+        """Make this the card's one pix key, replacing any it holds (he said which to use)."""
+        c = self._contacts.get(resource_name)
+        key = (key or "").strip()
+        if not self._ready or self.people is None or c is None or not key \
+                or c.get("source") != GOOGLE:
+            return False
+        return await self._write_pix(self.people.set_pix, resource_name, key)
+
+    async def _write_pix(self, write, resource_name: str, key: str) -> bool:
+        person = await asyncio.to_thread(write, resource_name, key)
+        v = self._merge_local(self._view(person))
+        if not v.get("resource_name"):
+            return False
+        self._contacts[v["resource_name"]] = v
+        self._reindex()
+        if self.store is not None:
+            try:
+                await self.store.upsert(v)
+            except Exception as exc:
+                log.warning("directory mirror write failed: %s", exc)
+        return any(k.lower() == key.lower() for k in v.get("pix") or [])
 
     async def _apply_learned(self, job: dict) -> None:
         rn = job.get("resource_name") or f"learned/{job['email']}"

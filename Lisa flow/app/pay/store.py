@@ -47,6 +47,9 @@ class Payments:
         self.bank_jids: list[str] = []
         # async fn(record) -> None: tells him a payment closed with nothing done (set at startup).
         self.on_expired: Optional[Callable[[dict], Awaitable[None]]] = None
+        # async fn() -> None, run at the end of every sweep: the desk's own catching up (a key not
+        # yet on its contact card).
+        self.on_sweep: Optional[Callable[[], Awaitable[None]]] = None
         self._task: asyncio.Task | None = None
 
     # --- reads (pure, no I/O) ------------------------------------------------------------------
@@ -91,6 +94,12 @@ class Payments:
                 break
         return out
 
+    def done_since(self, since: float) -> list[dict]:
+        """The payments whose receipt came after `since`, oldest first."""
+        rows = [p for p in self._items.values()
+                if p.get("status") == "done" and float(p.get("closed_at") or 0) >= since]
+        return json.loads(json.dumps(sorted(rows, key=lambda p: p.get("closed_at") or 0)))
+
     def recent_twin(self, origin: dict, pix_key: str, amount: int | None,
                     within: float = 90.0) -> dict | None:
         """The same payment, asked of the bank a moment ago and still waiting: one message read
@@ -120,7 +129,7 @@ class Payments:
         else:
             for old in self._live(ASKING):
                 await self._close(self._items[old["pay_id"]], "dropped", reason="superseded")
-            p = self._new(origin, excerpt=(excerpt or "")[-3000:])
+            p = self._new(origin, excerpt=(excerpt or "")[-3000:], origin_lang=lang)
         p.update(status=ASKING, question=question, amount=amount, pix_key=pix_key or None,
                  payee=payee or None, why=why or None, lang=lang or p.get("lang"),
                  loop_id=loop_id or p.get("loop_id"), updated_at=now,
@@ -132,11 +141,13 @@ class Payments:
 
     async def request(self, *, origin: dict, amount: int | None, pix_key: str, payee: str | None,
                       why: str | None, loop_id: str | None, lang: str | None,
-                      bank_msg_id: str | None, text: str, record: dict | None = None) -> dict:
+                      bank_msg_id: str | None, text: str, record: dict | None = None,
+                      note: str | None = None) -> dict:
         """The bank was asked. From an asking payment when `record` is one, else a new one."""
         now = self.clock()
         was_asking = record is not None and record["pay_id"] in self._items
-        p = self._items[record["pay_id"]] if was_asking else self._new(origin)
+        p = self._items[record["pay_id"]] if was_asking else self._new(origin, origin_lang=lang)
+        p["note"] = note or None
         p.update(status=REQUESTED, amount=amount, pix_key=pix_key, payee=payee or p.get("payee"),
                  why=why or p.get("why"), lang=lang or p.get("lang"),
                  loop_id=loop_id or p.get("loop_id"), bank_msg_id=bank_msg_id, bank_text=text,
@@ -217,6 +228,11 @@ class Payments:
         if requested:
             await self.hold.hold(self.bank_jids,
                                  int(max(p["expires_at"] for p in requested) - now))
+        if self.on_sweep is not None:
+            try:
+                await self.on_sweep()
+            except Exception as exc:
+                log.warning("payment sweep hook failed: %s", exc)
         for pid, p in list(self._items.items()):
             if p.get("status") not in OPEN and \
                     now - float(p.get("closed_at") or now) > KEPT_DAYS * 86400:

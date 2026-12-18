@@ -55,7 +55,7 @@ class ContactStore:
             async with self._pool.connection() as conn:
                 async with conn.cursor(row_factory=dict_row) as cur:
                     await cur.execute(
-                        f"SELECT resource_name, etag, name, nicknames, emails, phones, company, "
+                        f"SELECT resource_name, etag, name, nicknames, emails, phones, company, pix, "
                         f"source, preferred, extract(epoch from used_at)::bigint AS used_at "
                         f"FROM {self.schema}.contacts")
                     rows = [dict(r) for r in await cur.fetchall()]
@@ -69,6 +69,7 @@ class ContactStore:
                 r["nicknames"] = list(r.get("nicknames") or [])
                 r["emails"] = list(r.get("emails") or [])
                 r["phones"] = list(r.get("phones") or [])
+                r["pix"] = list(r.get("pix") or [])
             return {"contacts": rows, "links": links,
                     "sync_token": (row or {}).get("sync_token")}
         except Exception as exc:
@@ -127,20 +128,20 @@ class ContactStore:
         async with self._pool.connection() as conn:
             await conn.execute(
                 f"""INSERT INTO {self.schema}.contacts
-                        (resource_name, etag, name, nicknames, emails, phones, company, source,
-                         preferred, used_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, to_timestamp(%s))
+                        (resource_name, etag, name, nicknames, emails, phones, company, pix,
+                         source, preferred, used_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, to_timestamp(%s))
                     ON CONFLICT (resource_name) DO UPDATE SET
                         etag = EXCLUDED.etag, name = EXCLUDED.name,
                         nicknames = EXCLUDED.nicknames,
                         emails = EXCLUDED.emails, phones = EXCLUDED.phones,
-                        company = EXCLUDED.company,
+                        company = EXCLUDED.company, pix = EXCLUDED.pix,
                         source = EXCLUDED.source, preferred = EXCLUDED.preferred,
                         used_at = EXCLUDED.used_at, updated_at = now()""",
                 (c["resource_name"], c.get("etag") or "", c.get("name") or "",
                  list(c.get("nicknames") or []),
                  list(c.get("emails") or []), list(c.get("phones") or []),
-                 c.get("company") or "",
+                 c.get("company") or "", list(c.get("pix") or []),
                  c.get("source") or "google", c.get("preferred"), c.get("used_at")))
 
     async def delete(self, resource_name: str) -> None:
@@ -173,20 +174,20 @@ class ContactStore:
             for c in contacts:
                 await conn.execute(
                     f"""INSERT INTO {self.schema}.contacts
-                            (resource_name, etag, name, nicknames, emails, phones, company, source,
-                             preferred, used_at)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, to_timestamp(%s))
+                            (resource_name, etag, name, nicknames, emails, phones, company, pix,
+                             source, preferred, used_at)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, to_timestamp(%s))
                         ON CONFLICT (resource_name) DO UPDATE SET
                             etag = EXCLUDED.etag, name = EXCLUDED.name,
                             nicknames = EXCLUDED.nicknames,
                             emails = EXCLUDED.emails, phones = EXCLUDED.phones,
-                            company = EXCLUDED.company,
+                            company = EXCLUDED.company, pix = EXCLUDED.pix,
                             source = EXCLUDED.source, preferred = EXCLUDED.preferred,
                             used_at = EXCLUDED.used_at, updated_at = now()""",
                     (c["resource_name"], c.get("etag") or "", c.get("name") or "",
                      list(c.get("nicknames") or []),
                      list(c.get("emails") or []), list(c.get("phones") or []),
-                     c.get("company") or "",
+                     c.get("company") or "", list(c.get("pix") or []),
                      c.get("source") or "google", c.get("preferred"), c.get("used_at")))
             if full and contacts:
                 keep = [c["resource_name"] for c in contacts]
@@ -265,6 +266,8 @@ class ContactStore:
             ADD COLUMN IF NOT EXISTS nicknames text[] NOT NULL DEFAULT '{{}}';
         ALTER TABLE {s}.contacts
             ADD COLUMN IF NOT EXISTS company text NOT NULL DEFAULT '';
+        ALTER TABLE {s}.contacts
+            ADD COLUMN IF NOT EXISTS pix text[] NOT NULL DEFAULT '{{}}';
         CREATE TABLE IF NOT EXISTS {s}.contact_tombstones (
             id            bigserial PRIMARY KEY,
             resource_name text NOT NULL,

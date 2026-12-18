@@ -206,9 +206,10 @@ class World:
                     "id": f"b{self.n}"},
             "message": message, "messageTimestamp": int(time.time())}})
 
-    def send(self, amount="800.00", key=EMAIL_KEY, payee="Ana Teste", open_request=False) -> dict:
+    def send(self, amount="800.00", key=EMAIL_KEY, payee="Ana Teste", open_request=False,
+             note="") -> dict:
         return {"actions": [{"task": "pay.send", "amount": amount, "pix_key": key, "payee": payee,
-                             "why": "scripted", "open_request": open_request}],
+                             "why": "scripted", "note": note, "open_request": open_request}],
                 "state": "close", "lang": "pt"}
 
     def ask(self, question, amount="", key="", open_request=False) -> dict:
@@ -251,8 +252,8 @@ def unit_checks() -> None:
         check(f"{bad!r} is not an amount she may send", bank.parse_amount(bad) is None)
     check("the bank's 'R$ 1.600,00' reads as 160000", bank.parse_brl("valor de *R$ 1.600,00* para") == 160000)
     check("617280 prints as R$ 6.172,80", bank.fmt_brl(617280) == "R$ 6.172,80")
-    check("round amounts are typed with no cents", bank.bank_amount(50000) == "500")
-    check("...and cents with a dot, no thousands separator", bank.bank_amount(617280) == "6172.80")
+    check("amounts go to the bank the Brazilian way", bank.bank_amount(1234560) == "12.345,60")
+    check("...round ones too", bank.bank_amount(50000) == "500,00" and bank.bank_amount(100000) == "1.000,00")
 
     print("\nPix keys")
     for key, kind in ((EMAIL_KEY, "email"), (UUID_KEY, "random"), (CNPJ_KEY, "cnpj"),
@@ -276,8 +277,14 @@ def unit_checks() -> None:
 
     print("\nWhat the bank is sent")
     check("a key and an amount: '<amount> para <key>'",
-          bank.request_text(EMAIL_KEY, 80000) == f"800 para {EMAIL_KEY}")
+          bank.request_text(EMAIL_KEY, 80000) == f"800,00 para {EMAIL_KEY}")
     check("a copia-e-cola goes alone", bank.request_text(CODE_AMOUNT, 1053) == CODE_AMOUNT)
+
+    print("\nHer note under a receipt")
+    check("a short account is kept", bank.clean_note(" Extras: R$ 10,00 \n\n Obra:  R$ 5,00 ", EMAIL_KEY)
+          == "Extras: R$ 10,00\nObra: R$ 5,00")
+    check("one with the pix key in it is dropped", bank.clean_note(f"pix {EMAIL_KEY}", EMAIL_KEY) == "")
+    check("a long one is dropped", bank.clean_note("\n".join(["x"] * 9), EMAIL_KEY) == "")
 
     print("\nWhat the bank says")
     c = bank.read_bank(card("1.600,00", "Ana Teste Advocacia", CNPJ_KEY))
@@ -365,7 +372,7 @@ async def graph_checks() -> None:
     w.stub.script = [w.send()]
     st = await w.say("@lisa pay this")
     check("routed to pay by the matcher", st.get("domain") == "pay")
-    check("the bank got exactly '800 para <key>'", w.to(BANK_NO) == [f"800 para {EMAIL_KEY}"],
+    check("the bank got exactly '800,00 para <key>'", w.to(BANK_NO) == [f"800,00 para {EMAIL_KEY}"],
           str(w.evo.sent))
     check("nothing was said in the chat he called her in", w.to(ANA_NO) == [])
     check("nothing was said to him either", w.to(OWNER_NO) == [])
@@ -382,17 +389,18 @@ async def graph_checks() -> None:
     print("\nThe bank's chat, read with no model")
     calls = len(w.stub.calls)
     check("her own request coming back is ignored",
-          await w.bank({"conversation": f"800 para {EMAIL_KEY}"}, mine=True) == "own")
+          await w.bank({"conversation": f"800,00 para {EMAIL_KEY}"}, mine=True) == "own")
     check("a summary that matches is let pass", await w.bank(card("800,00", "Ana Teste", EMAIL_KEY)) == "card_ok")
-    check("...in silence", w.to(OWNER_NO) == [] and w.to(BANK_NO) == [f"800 para {EMAIL_KEY}"])
+    check("...in silence", w.to(OWNER_NO) == [] and w.to(BANK_NO) == [f"800,00 para {EMAIL_KEY}"])
     check("his Confirmar is his", await w.bank({"templateButtonReplyMessage": {"selectedId": "APPROVED"}}, mine=True) == "own")
     check("the password prompt is not hers", await w.bank(PASSWORD) == "other")
     check("'aguarde' is not hers", await w.bank(WAIT) == "other")
     did = await w.bank(receipt("800,00", "Ana Teste"))
     check("the receipt is forwarded", did == "receipt_forwarded", did)
-    check("...to the chat he called her in, as an image, with the bank's caption",
-          w.evo.media == [(ANA_NO, "Esse é o comprovante de transferência no valor de *R$ 800,00* "
-                                   "para *Ana Teste*", "image")], str(w.evo.media))
+    check("...to the chat he called her in, as an image, under her header and her own line",
+          w.evo.media == [(ANA_NO, "*[Assistente IA do Marcelo]:*\n\nAqui está o comprovante do "
+                                   "pix.", "image")], str(w.evo.media))
+    check("...not the bank's own caption", "Esse é o comprovante" not in w.evo.media[0][1])
     check("...and it will not wake her as his own message", w.echoes.is_ours(ANA_JID, "media1"))
     check("the payment is done", w.payments.requested() == []
           and w.payments.get(rec["pay_id"])["status"] == "done")
@@ -409,7 +417,7 @@ async def graph_checks() -> None:
     check("the prompt lists the key he paid before", EMAIL_KEY in w.stub.calls[-1]["system"]
           and "paid before" in w.stub.calls[-1]["system"])
     check("...and it may be used though the chat no longer shows it",
-          w.to(BANK_NO)[-1] == f"150 para {EMAIL_KEY}")
+          w.to(BANK_NO)[-1] == f"150,00 para {EMAIL_KEY}")
 
     print("\nThe bank understood something else")
     w = World()
@@ -447,14 +455,14 @@ async def graph_checks() -> None:
     w = World()
     w.evo.chats[ANA_NO] = []
     w.evo.store(ANA_NO, "Total: R$ 12.345,60. Can you send 50% today?", from_me=False, name="Ana Teste")
-    w.stub.script = [w.ask("O valor é R$ 6.172,80 (50% de R$ 12.345,60). Qual é a chave pix da Ana?",
-                           amount="6172.80")]
+    w.stub.script = [{**w.ask("O valor é R$ 6.172,80 (50% de R$ 12.345,60). Qual é a chave pix da "
+                              "Ana?", amount="6172.80"), "lang": "en"}]
     await w.say("@lisa pay this")
     check("nothing is said in the chat he called her in", w.to(ANA_NO) == [])
     check("nothing is sent to the bank", w.to(BANK_NO) == [])
     q = (w.to(OWNER_NO) or [""])[-1]
     check("the question reaches his own chat, saying which chat it is about",
-          "Pagamento pedido na conversa com Ana Teste:" in q and "Qual é a chave pix da Ana?" in q, q)
+          "Payment asked in the chat with Ana Teste:" in q and "Qual é a chave pix da Ana?" in q, q)
     ask = w.payments.asking()
     check("the request is on record, asking", ask is not None and ask["amount"] == 617280
           and ask["origin"]["jid"] == ANA_JID)
@@ -466,7 +474,8 @@ async def graph_checks() -> None:
           st.get("trigger") == "pay" and w.to(OWNER_NO)[-1] == q and w.payments.asking() is not None)
     w.sessions.close(OWNER_LID)
 
-    w.stub.script = [w.send(amount="6172.80", key="12.345.678/0001-95", open_request=True)]
+    w.stub.script = [{**w.send(amount="6172.80", key="12.345.678/0001-95", open_request=True,
+                               note="Extras: R$ 6.172,80 (50% of R$ 12.345,60)"), "lang": "pt"}]
     st = await w.say("a chave é o CNPJ 12.345.678/0001-95", jid=OWNER_JID)
     check("his plain answer there wakes her, with no tag and no window",
           st.get("trigger") == "pay" and st.get("domain") == "pay", f"{st.get('trigger')} {st.get('domain')}")
@@ -475,7 +484,7 @@ async def graph_checks() -> None:
           "OPEN REQUEST" in seen["system"] and "Can you send 50% today?" in seen["system"])
     check("...and her own question, in the chat", "Qual é a chave pix da Ana?" in str(seen["messages"]))
     check("the bank is asked with his key and the amount she had",
-          w.to(BANK_NO) == ["6172.80 para 12345678000195"], str(w.to(BANK_NO)))
+          w.to(BANK_NO) == ["6.172,80 para 12345678000195"], str(w.to(BANK_NO)))
     rec = (w.payments.requested() or [{}])[0]
     check("the payment still belongs to the chat he called her in",
           (rec.get("origin") or {}).get("jid") == ANA_JID and w.payments.asking() is None)
@@ -485,6 +494,10 @@ async def graph_checks() -> None:
     check("the receipt goes to that chat",
           await w.bank(receipt("6.172,80", "Ana Teste Ltda")) == "receipt_forwarded"
           and w.evo.media[-1][0] == ANA_NO)
+    check("...with how the amount was reached under her line, in that chat's language",
+          w.evo.media[-1][1] == "*[Marcelo's AI Assistant]:*\n\nHere is the pix receipt.\n"
+                                "Extras: R$ 6.172,80 (50% of R$ 12.345,60)", w.evo.media[-1][1])
+    check("she was told which language that chat reads", 'write it in "en"' in seen["system"])
     st = await w.say("comprar leite", jid=OWNER_JID)
     check("with nothing asking, his own chat is his again", st.get("decision") == "stop")
 
@@ -497,7 +510,7 @@ async def graph_checks() -> None:
     check("he is asked to confirm the key she came up with", UUID_KEY in q and "não está escrita" in q, q)
     w.stub.script = [w.send(key=UUID_KEY, open_request=True)]
     await w.say("sim", jid=OWNER_JID)
-    check("his yes sends it", w.to(BANK_NO) == [f"800 para {UUID_KEY}"], str(w.to(BANK_NO)))
+    check("his yes sends it", w.to(BANK_NO) == [f"800,00 para {UUID_KEY}"], str(w.to(BANK_NO)))
 
     for label, key in (("a bank account", "banco 260 ag 0001 conta 12345-6"), ("no key", "")):
         w = World()
@@ -549,7 +562,7 @@ async def graph_checks() -> None:
     w.stub.script = [w.send()]
     await w.say("@lisa pay this")
     check("she answers with the amount", await w.bank(ASK_AMOUNT) == "amount_sent"
-          and w.to(BANK_NO)[-1] == "800")
+          and w.to(BANK_NO)[-1] == "800,00")
     check("...once", await w.bank(ASK_AMOUNT) == "ask_amount_unanswered" and len(w.to(BANK_NO)) == 2)
 
     check("it asks for the key: she answers with the key, once",
@@ -635,6 +648,127 @@ async def graph_checks() -> None:
     check("only the newest asks", now["pay_id"] != first and w.payments.get(first)["status"] == "dropped")
     check("a group is named as a group", "Pagamento pedido em um grupo:" in w.to(OWNER_NO)[-1])
 
+    print("\nThe paid key goes on the person's contact card, and is read from it")
+    from app.directory import Directory
+    from app.tools.people import pix_of, view
+
+    check("a card's custom field labelled Pix is its pix key",
+          pix_of({"userDefined": [{"key": "Site", "value": "x.com"}, {"key": "pix", "value": EMAIL_KEY},
+                                  {"key": "Chave  PIX", "value": "11222333000181"}]})
+          == [EMAIL_KEY, "11222333000181"])
+    check("...and is part of what the address book keeps", view({"resourceName": "people/a",
+          "userDefined": [{"key": "Pix", "value": EMAIL_KEY}]})["pix"] == [EMAIL_KEY])
+
+    class PixPeople:
+        """Google's side of a card's custom fields."""
+
+        def __init__(self) -> None:
+            self.fields = {"people/ana": [{"key": "Site", "value": "ana.example"}]}
+            self.calls: list = []
+            self.fail = False
+
+        def _person(self, rn):
+            return {"resourceName": rn, "etag": "e", "names": [{"displayName": "Bibi"}],
+                    "phoneNumbers": [{"value": f"+{ANA_NO}", "canonicalForm": f"+{ANA_NO}"}],
+                    "userDefined": list(self.fields[rn]), "metadata": {"sources": [{"etag": "s"}]}}
+
+        def add_pix(self, rn, key):
+            self.calls.append(("add", rn, key))
+            if self.fail:
+                raise RuntimeError("google is away")
+            if key not in [u["value"] for u in self.fields[rn] if u["key"] == "Pix"]:
+                self.fields[rn].append({"key": "Pix", "value": key})
+            return self._person(rn)
+
+        def set_pix(self, rn, key):
+            self.calls.append(("set", rn, key))
+            self.fields[rn] = [u for u in self.fields[rn] if u["key"] != "Pix"] + [
+                {"key": "Pix", "value": key}]
+            return self._person(rn)
+
+    def with_book(w: World, ready: bool = True):
+        people = PixPeople()
+        d = Directory(w.s, people=people)
+        # Saved under what he calls her, which is not the name WhatsApp or the bank shows.
+        d.load([view(people._person("people/ana"))], ready=ready)
+        w.desk.directory = w.deps.tools["pay"].directory = w.deps.directory = d
+        w.payments.on_sweep = w.desk.save_keys
+        return d, people
+
+    w = World()
+    d, people = with_book(w)
+    w.graph = build_graph(w.deps, MemorySaver())
+    w.stub.script = [w.send()]
+    await w.say("@lisa pay this")
+    await w.bank(card("800,00", "Ana Paula Teste", EMAIL_KEY))
+    await w.bank(receipt("800,00", "Ana Paula Teste"))
+    check("after the receipt, the key is written on her card",
+          people.calls == [("add", "people/ana", EMAIL_KEY)], str(people.calls))
+    check("...beside what the card already had", {"key": "Site", "value": "ana.example"} in people.fields["people/ana"])
+    check("...and the address book holds it at once", d.chat_partner(ANA_NO)["pix"] == [EMAIL_KEY])
+    await w.payments.sweep_once()
+    check("it is written once", len(people.calls) == 1)
+
+    w.evo.chats[ANA_NO] = []
+    w.evo.store(ANA_NO, "Faltaram R$ 150 de ontem", from_me=False, name="Ana Teste")
+    w.stub.script = [w.send(amount="150.00")]
+    await w.say("@lisa paga isso")
+    seen = w.stub.calls[-1]["system"]
+    check("the next time, she is shown the key on the card", f"contact card (the one to use for a "
+          f"payment to this person): {EMAIL_KEY}" in seen, seen[-600:])
+    check("...and not the same key again as 'paid before'", "has paid from this chat before" not in seen)
+    check("...and may send to it with no key in the chat", w.to(BANK_NO)[-1] == f"150,00 para {EMAIL_KEY}")
+
+    ok = await d.set_pix("people/ana", "11900000500")
+    check("he names another key: it becomes the card's only one",
+          ok and d.chat_partner(ANA_NO)["pix"] == ["11900000500"]
+          and [u for u in people.fields["people/ana"] if u["key"] == "Pix"]
+          == [{"key": "Pix", "value": "11900000500"}])
+    w.evo.chats[ANA_NO] = []
+    w.evo.store(ANA_NO, "E mais R$ 90 do táxi", from_me=False, name="Ana Teste")
+    w.stub.script = [w.send(amount="90.00", key="11900000500")]
+    await w.say("@lisa paga isso")
+    seen = w.stub.calls[-1]["system"]
+    check("the new key is the one she is shown, and the old one is not",
+          "11900000500" in seen and EMAIL_KEY not in seen)
+    check("...and the one that goes to the bank", w.to(BANK_NO)[-1] == "90,00 para 11900000500")
+
+    w = World()
+    d, people = with_book(w)
+    w.graph = build_graph(w.deps, MemorySaver())
+    w.stub.script = [w.send()]
+    await w.say("@lisa pay this")
+    await w.bank(card("800,00", "Loja Teste Ltda", EMAIL_KEY))
+    await w.bank(receipt("800,00", "Loja Teste Ltda"))
+    check("a key paid to someone else from her chat does not go on her card",
+          people.calls == [] and w.payments.done_since(0)[0]["card_saved"] == "nobody")
+
+    w = World()
+    d, people = with_book(w)
+    w.graph = build_graph(w.deps, MemorySaver())
+    w.evo.store(ANA_NO, CODE_AMOUNT, from_me=False, name="Ana Teste")
+    w.stub.script = [w.send(amount="", key=CODE_AMOUNT)]
+    await w.say("@lisa pay this")
+    await w.bank(receipt("10,53", "Ana Teste", "pagamento"))
+    check("a copia-e-cola is never kept as her key", people.calls == [])
+
+    w = World()
+    d, people = with_book(w, ready=False)
+    w.graph = build_graph(w.deps, MemorySaver())
+    w.stub.script = [w.send()]
+    await w.say("@lisa pay this")
+    await w.bank(receipt("800,00", "Ana Teste"))
+    check("with the address book not loaded yet, nothing is written", people.calls == [])
+    d._ready = True
+    people.fail = True
+    await w.payments.sweep_once()
+    check("...Google away: tried, not saved, the payment itself untouched",
+          len(people.calls) == 1 and w.payments.done_since(0)[0].get("card_saved") is None)
+    people.fail = False
+    await w.payments.sweep_once()
+    check("...and the next sweep puts it there", d.chat_partner(ANA_NO)["pix"] == [EMAIL_KEY]
+          and w.payments.done_since(0)[0]["card_saved"] == "yes")
+
     print("\nHis own id is learned after boot, as in production")
     from app.deps import build_deps
 
@@ -655,7 +789,7 @@ async def graph_checks() -> None:
     w.stub.script = [w.send(open_request=True)]
     st = await w.say(EMAIL_KEY, jid=OWNER_JID)
     check("...and his answer there is heard", st.get("trigger") == "pay"
-          and w.to(BANK_NO) == [f"800 para {EMAIL_KEY}"], f"{st.get('trigger')} {w.to(BANK_NO)}")
+          and w.to(BANK_NO) == [f"800,00 para {EMAIL_KEY}"], f"{st.get('trigger')} {w.to(BANK_NO)}")
 
     print("\nAt the door (app/main.py): the bank's chat never reaches the graph")
     from types import SimpleNamespace

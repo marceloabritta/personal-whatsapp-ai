@@ -156,9 +156,12 @@ def build_deps(settings: Settings | None = None) -> Deps:
                                                           settings.lisa_forward_url))
         paydesk = PayDesk(payments, evolution, echoes, settings)
         ptool = tools.get("pay")
+        paydesk.directory = directory
+        payments.on_sweep = paydesk.save_keys
         if ptool is not None:
             ptool.payments = payments
             ptool.desk = paydesk
+            ptool.directory = directory
 
     # The reasoner builds its default (calendar) schema itself; the reason node passes the
     # routed skill's per-call schema each turn. No merged schema, no MCP tools in v1.
