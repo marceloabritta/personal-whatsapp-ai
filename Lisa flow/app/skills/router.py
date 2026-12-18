@@ -51,8 +51,9 @@ _CONTACTS_RULE = (
     '- "contacts": {owner}\'s address book, Google Contacts — looking up someone\'s number or '
     "email, saving a new person, or changing or deleting what is on a card. \"atualiza o email do "
     "Felipe\", \"salva esse número\", \"qual o telefone da Ana?\", \"apaga esse contato\" are "
-    "contacts. Putting a person on an event as a guest is calendar, even when it takes their "
-    "email.\n"
+    "contacts. Saving or changing someone's pix key (\"o pix da Ana agora é ...\", \"salva o pix "
+    "dela\") is contacts too. Putting a person on an event as a guest is calendar, even when it "
+    "takes their email.\n"
 )
 
 # Only where the history skill can be routed to: his own chat with himself, on his own message, with
@@ -83,8 +84,8 @@ _PAY_RULE = (
     '- "pay": {owner} tells the assistant to pay someone or to make a pix or a transfer ("paga '
     "isso\", \"pay this\", \"faz o pix pra ela\", \"manda os 800\"), or answers a question the "
     "assistant asked him about a payment it is handling (a pix key, an amount, \"sim, essa "
-    "chave\", \"cancela o pagamento\"). Asking what a pix is, or booking a meeting about a "
-    "payment, is not pay.\n"
+    "chave\", \"cancela o pagamento\"). Asking what a pix is, booking a meeting about a "
+    "payment, or saving or changing someone's pix key with no payment asked for, is not pay.\n"
 )
 
 # Added to the setup line only when presets are on, so with them off the classifier is not told

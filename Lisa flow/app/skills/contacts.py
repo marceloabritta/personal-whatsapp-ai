@@ -44,6 +44,12 @@ from .render import LLMReadback, Programmatic
 _CONTACT_WORDS = {"contato", "contatos", "contact", "contacts", "contacto", "contactos"}
 # In Brazil "agenda" is the address book as often as the calendar. With one of these it is the book.
 _CARD_WORDS = {"telefone", "celular", "numero", "email", "whatsapp", "zap", "endereco"}
+# A pix key is kept on the card too: saving or changing one is the address book's, paying is not
+# (skills/pay.py matches the order to pay, ahead of this skill).
+_PIX_EDIT_WORDS = {"salva", "salvar", "salve", "guarda", "guardar", "anota", "anotar", "muda",
+                   "mudar", "mude", "troca", "trocar", "troque", "atualiza", "atualizar",
+                   "atualize", "altera", "alterar", "altere", "corrige", "corrigir", "save",
+                   "change", "update", "remove", "apaga", "tira", "cambia", "actualiza"}
 # A calendar word beside them makes it a booking that happens to mention a contact. Calendar takes
 # that one, and can call this skill for the part it needs.
 _CALENDAR_ONLY = _CALENDAR_WORDS - {"agenda"}
@@ -56,6 +62,8 @@ def contacts_matcher(text: str) -> str:
     if tokens & _CALENDAR_ONLY:
         return "no"
     if tokens & _CONTACT_WORDS:
+        return "yes"
+    if "pix" in tokens and tokens & _PIX_EDIT_WORDS:
         return "yes"
     if "agenda" in tokens and (tokens & _CARD_WORDS or "e mail" in norm):
         return "yes"
@@ -178,11 +186,19 @@ def _in_conversation(field: str, value: str, haystack: str) -> bool:
 
 
 def _ungrounded(changes: list, state: dict) -> list:
+    from ..pay.bank import key_in_text
+
     haystack = _loop_text(state)
-    return [(ch.get("new") or "").strip() for ch in changes or []
-            if ch.get("field") in ("email", "phone") and ch.get("op") != "remove"
-            and (ch.get("new") or "").strip()
-            and not _in_conversation(ch["field"], ch["new"], haystack)]
+    out = []
+    for ch in changes or []:
+        new = (ch.get("new") or "").strip()
+        if not new or ch.get("op") == "remove":
+            continue
+        if ch.get("field") in ("email", "phone") and not _in_conversation(ch["field"], new, haystack):
+            out.append(new)
+        elif ch.get("field") == "pix" and not key_in_text(new, haystack):
+            out.append(new)
+    return out
 
 
 def problem_with(action: dict, state: dict, directory=None) -> str | None:

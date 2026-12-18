@@ -30,7 +30,7 @@ _L = {
                          "de novo, para não duplicar.",
         "email": "E-mail", "phone": "Telefone", "name": "Nome", "nickname": "Apelido",
         "company": "Empresa", "title": "Cargo", "address": "Endereço", "birthday": "Aniversário",
-        "notes": "Notas",
+        "notes": "Notas", "pix": "Pix",
     },
     "en": {
         "confirm_create": "Confirming new contact", "confirm_update": "Confirming this contact change",
@@ -48,7 +48,7 @@ _L = {
                          "asking again, so it isn't duplicated.",
         "email": "Email", "phone": "Phone", "name": "Name", "nickname": "Nickname",
         "company": "Company", "title": "Title", "address": "Address", "birthday": "Birthday",
-        "notes": "Notes",
+        "notes": "Notes", "pix": "Pix",
     },
     "es": {
         "confirm_create": "Confirmando nuevo contacto", "confirm_update": "Confirmando el cambio del contacto",
@@ -66,7 +66,7 @@ _L = {
                          "nuevo, para no duplicarlo.",
         "email": "Correo", "phone": "Teléfono", "name": "Nombre", "nickname": "Apodo",
         "company": "Empresa", "title": "Cargo", "address": "Dirección", "birthday": "Cumpleaños",
-        "notes": "Notas",
+        "notes": "Notas", "pix": "Pix",
     },
 }
 
@@ -98,7 +98,7 @@ def _old_value(ch: dict, view: dict) -> str:
 
 # A card holds one of each, so "adding" to one of these replaces it, and the card must say so. Notes
 # hold one too, but an add appends to them (tools/people.py).
-_ONE_VALUE = {"name", "company", "title", "birthday"}
+_ONE_VALUE = {"name", "company", "title", "birthday", "pix"}
 # Read only with the whole card, so without it the card cannot name what it is about to overwrite.
 _NEEDS_WHOLE_CARD = {"title", "birthday", "notes", "address"}
 
