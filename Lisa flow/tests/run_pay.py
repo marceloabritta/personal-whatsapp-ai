@@ -162,7 +162,7 @@ class World:
         self.echoes = InMemoryEchoes(ttl=3600)
         self.payments = self.desk = None
         tools = {}
-        if self.s.pay_on:
+        if self.s.pay_enabled and self.s.pay_bank_jid:
             self.payments = Payments(self.s, hold=self.hold, clock=lambda: self.now[0])
             self.desk = PayDesk(self.payments, self.evo, self.echoes, self.s)
             self.desk.retry_pause = 0
@@ -634,6 +634,28 @@ async def graph_checks() -> None:
     now = w.payments.asking()
     check("only the newest asks", now["pay_id"] != first and w.payments.get(first)["status"] == "dropped")
     check("a group is named as a group", "Pagamento pedido em um grupo:" in w.to(OWNER_NO)[-1])
+
+    print("\nHis own id is learned after boot, as in production")
+    from app.deps import build_deps
+
+    late = settings(owner_jid="", anthropic_api_key="sk-ant-test-x")
+    deps = build_deps(late)
+    check("payments are built before his id is known",
+          deps.payments is not None and deps.paydesk is not None
+          and deps.tools["pay"].payments is deps.payments and deps.tools["pay"].desk is deps.paydesk)
+    check("...and the skill stays out of reach until it is", not late.pay_on
+          and "pay" not in routable({"is_self_chat": False}, SKILLS, late))
+    w = World(owner_jid="")
+    w.s.owner_jid = OWNER_JID   # what the lifespan does once Evolution answers
+    w.stub.script = [w.ask("Qual a chave?")]
+    await w.say("@lisa pay this")
+    check("once it is, a question reaches his own chat and that chat is held",
+          "Qual a chave?" in (w.to(OWNER_NO) or [""])[-1] and set(w.held()) == {OWNER_JID, OWNER_LID},
+          f"{w.to(OWNER_NO)} {w.held()}")
+    w.stub.script = [w.send(open_request=True)]
+    st = await w.say(EMAIL_KEY, jid=OWNER_JID)
+    check("...and his answer there is heard", st.get("trigger") == "pay"
+          and w.to(BANK_NO) == [f"800 para {EMAIL_KEY}"], f"{st.get('trigger')} {w.to(BANK_NO)}")
 
     print("\nAt the door (app/main.py): the bank's chat never reaches the graph")
     from types import SimpleNamespace

@@ -144,8 +144,10 @@ def build_deps(settings: Settings | None = None) -> Deps:
             btool.presets = presets
 
     # Payments: in memory here, the durable tier and the sweeper attached in the lifespan.
+    # Built on the switch and the bank's chat alone: his own id is often not known yet here (it
+    # is asked of Evolution at boot, in the lifespan), and the desk reads it when it needs it.
     payments = paydesk = None
-    if settings.pay_on:
+    if settings.pay_enabled and settings.pay_bank_jid:
         from .booking.hold import DispatcherHold
         from .pay.desk import PayDesk
         from .pay.store import Payments

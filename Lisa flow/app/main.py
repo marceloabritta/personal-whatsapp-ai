@@ -126,14 +126,15 @@ async def lifespan(app: FastAPI):
     # The owner's own JID, for recognising his chat with himself (where setup runs). Configured
     # explicitly, or asked of Evolution once at boot so a fresh deployment needs no hand-copied
     # phone number. Unknown → no chat is the self-chat and setup is simply unreachable.
-    if s.setup_enabled and not s.owner_jid:
+    if (s.setup_enabled or s.pay_enabled) and not s.owner_jid:
         try:
             owner_jid = await deps.evolution.fetch_owner_jid()
             if owner_jid:
                 deps.settings.owner_jid = owner_jid
                 log.info('{"boot":"owner-jid","source":"evolution"}')
             else:
-                log.warning("owner jid unknown — setup stays unreachable until OWNER_JID is set")
+                log.warning("owner jid unknown — setup and payments stay unreachable until "
+                            "OWNER_JID is set")
         except Exception as exc:
             log.warning("owner jid lookup failed: %s", exc)
 
