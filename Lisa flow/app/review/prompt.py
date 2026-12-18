@@ -76,7 +76,9 @@ in the chat he called her in: that turn shows as silence with a `pay.send` or `p
 ran, and that silence is correct, not a missed turn. When the amount or the key is missing or in \
 doubt she asks him in his chat with himself (`pay.ask`), never in the chat with other people, and \
 his plain reply there, with no tag, is his answer. Asking instead of guessing an amount or a key is \
-her working as built. The bank's receipt later arrives in the chat as a file. Judge what she worked \
+her working as built. When he says the person's pix is their phone number, the key is the number \
+of that one-to-one chat, which she is given: using it is right, and asking him for it is a fault. \
+The bank's receipt later arrives in the chat as a file. Judge what she worked \
 out: a wrong amount or key sent to the bank, or a payment asked for that he did not order, is a fault.
 """ if pay else "")
     other_chats = ("outside his chat with himself no recollection of what was SAID in other chats"

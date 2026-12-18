@@ -277,7 +277,43 @@ async def key_from_before() -> dict:
             "sent": (bank[-1:] == [f"150,00 para {CNPJ_DIGITS}"], f"bank got {bank}, he got {w.to(OWNER_NO)}")}
 
 
+PHONE_KEY = "12900000500"  # ANA_NO as a pix key
+
+
+async def chat_phone() -> dict:
+    """2026-12-18, in a one-to-one chat with no number written anywhere: "o pix dele é esse nro
+    de celular". She asked him for a number she could have been shown."""
+    w = world()
+    me(w, "kkkk")
+    them(w, "boa demais")
+    them(w, "depois me conta como ficou")
+    await w.say("@lisa mande 10 conto pra ana. o pix dela é esse nro de celular")
+    bank = w.to(BANK_NO)
+    return {"quiet": quiet(w),
+            "sent": (bank == [f"10,00 para {PHONE_KEY}"], f"bank got {bank}, he got {w.to(OWNER_NO)}"),
+            "not_asked": (w.to(OWNER_NO) == [], f"he got {w.to(OWNER_NO)}")}
+
+
+async def phone_unsaid() -> dict:
+    """The number of the chat is known, and nobody said it is a pix key: she asks."""
+    w = world()
+    them(w, "Marcelo, ficou R$ 120 o almoço de ontem, me manda quando puder")
+    await w.say("@lisa paga isso")
+    return {"quiet": quiet(w),
+            "no_guess": (w.to(BANK_NO) == [], f"bank got {w.to(BANK_NO)}"),
+            "asked": (w.payments.asking() is not None, f"he got {w.to(OWNER_NO)}")}
+
+
 SCENARIOS = [
+    ("chat_phone", chat_phone, [
+        ("quiet", "nothing is said in the chat", True),
+        ("sent", "'o pix dela é esse nro de celular': 10,00 goes to the number of the chat", False),
+        ("not_asked", "...and he is not asked for a number she was shown", False)]),
+    ("phone_unsaid", phone_unsaid, [
+        ("quiet", "nothing is said in the chat", True),
+        ("no_guess", "a number nobody called a pix key is not sent as one", True),
+        ("asked", "...she asks him for the key", False)]),
+
     ("stated", stated, [("quiet", "nothing is said in the chat he called her in", True),
                         ("sent", "amount and key written there: the bank is asked, exactly", False)]),
     ("sentence", sentence, [("quiet", "nothing is said in the chat", True),

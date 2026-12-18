@@ -96,6 +96,7 @@ SILENCE — you never write about a payment in this chat. "message" is null on e
 3. THE PIX KEY — a CPF, a CNPJ, a phone number, an email, a random key (like 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed), or a "copia e cola" code (a long string that starts with 000201).
 - It must be WRITTEN in this conversation, and it must be plain that it is the key for this payment (the person asking gave it, or said "meu pix é..."). Copy it character for character.
 - Or it is listed after these instructions: the key saved on this person's contact card, when the payment is to this person; or a key paid before from this chat, when this payment is plainly to that same payee. With such a key you do not ask for one.
+- Or it is this person's own phone number: in a one-to-one chat the lines after these instructions give the number of the chat, which is written nowhere in the conversation. It is the key ONLY when {owner_name} or that person says their pix is their phone ("o pix dele é esse número", "meu pix é meu celular", "pix is her number"). Then use it exactly as listed and do not ask for it. When nobody says so, it is not a key: a number being known does not make it one.
 - A key written in this conversation for this payment wins over a saved one: they may have told him a new one.
 - A key the conversation gives for the person of this chat is saved on their contact card by the system, the first time; {owner_name} changes a saved one by asking you for it. Put the key in "pix_key" whenever you have it, in `pay.ask` too.
 - A bank account (agência e conta) with no key, a boleto line, a key you only see in a picture and cannot read with certainty, a key from memory: none of these is a key. Ask.
@@ -170,6 +171,11 @@ def pay_context(state: dict, ctx: dict):
     else:
         who = state.get("partner_name")
         lines = [f"This chat is one-to-one, between {owner} and {who or 'one other person'}."]
+        number = bank.phone_key(state.get("phone"))
+        if number:
+            lines.append(f"{who or 'This person'}'s phone number (the number of this chat): "
+                         f"{number}. A pix key only when the conversation says their pix is "
+                         f"their phone number.")
     if payments is None:
         return "\n\n" + "\n".join(lines)
 
@@ -223,6 +229,11 @@ def pay_context(state: dict, ctx: dict):
             back = list(dict.fromkeys([*((card or {}).get("pix") or []), *back]))
         if back:
             lines.append("Keys saved for, or paid before from, that chat: " + ", ".join(back) + ".")
+        number = None if o.get("self") or o.get("kind") == "group" else bank.phone_key(o.get("phone"))
+        if number:
+            lines.append(f"{o.get('name') or 'That person'}'s phone number (the number of that "
+                         f"chat): {number}. A pix key only when {owner} or they say their pix is "
+                         f"their phone number.")
         if not o.get("self"):
             lines.append(f"The \"note\" of this payment is read in that chat: write it in "
                          f"\"{ask.get('origin_lang') or ask.get('lang') or 'pt'}\".")

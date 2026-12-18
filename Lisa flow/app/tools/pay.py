@@ -6,8 +6,10 @@ the desk that writes to the bank and to him (`desk`).
 The model says what it worked out. Code decides whether that is enough to ask the bank:
 
   - the key must be a pix key at all, and must be WRITTEN in what she read (the chat, his answer),
-    or be on that person's contact card, or be a key he has paid from that chat before. A key she saw only in a picture, or half
-    remembered, becomes a question to him instead of a request to the bank.
+    or be on that person's contact card, or be a key he has paid from that chat before, or be
+    the phone number of the one-to-one chat he called her in ("o pix dele é esse número"). A key
+    she saw only in a picture, or half remembered, becomes a question to him instead of a
+    request to the bank.
   - the amount must be plain digits, unless a copia-e-cola code carries its own.
 
 Anything short of that turns `send` into `ask`, here, in code. Every result is ok: nothing this
@@ -57,6 +59,15 @@ def card_keys(directory, origin: dict) -> list:
         return []
     card = directory.chat_partner(origin["phone"])
     return list((card or {}).get("pix") or [])
+
+
+def chat_phone_key(origin: dict | None) -> str | None:
+    """The phone number of the person a one-to-one chat is with, as a pix key. None in a group,
+    in his own chat, and for a chat known only by a hidden id."""
+    o = origin or {}
+    if o.get("self") or o.get("kind") == "group":
+        return None
+    return bank.phone_key(o.get("phone"))
 
 
 class PayService:
@@ -171,7 +182,14 @@ class PayService:
         said = "\n".join(t for t in (inputs.get("_said"), (record or {}).get("excerpt")) if t)
         known = [k["pix_key"] for k in p.known_keys(origin.get("key"), origin.get("alt_key"))]
         known += card_keys(self.directory, origin)
+        # "O pix dele é esse número": the number of a one-to-one chat is written nowhere in it,
+        # and it is the one number code knows for certain is that person's. It goes to the bank
+        # in the form the bank reads, whatever spelling she gave it.
+        chat_phone = chat_phone_key(origin)
+        if chat_phone and kind in ("cpf_or_phone", "phone") and bank.is_phone_key(key, chat_phone):
+            key = chat_phone
         grounded = (bank.key_in_text(key, said)
+                    or (chat_phone is not None and key == chat_phone)
                     or any(bank.same_key(key, k) for k in known)
                     # The key her own question showed him, on the turn he answers it.
                     or (record is not None and bank.same_key(key, record.get("pix_key")) is True))

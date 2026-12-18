@@ -893,9 +893,56 @@ async def graph_checks() -> None:
     check("the router does not know pay", domain != "pay", f"{domain} via {how}")
 
 
+async def chat_phone_checks() -> None:
+    """"O pix dele é esse número": the number of a one-to-one chat is a key she is shown and
+    may send, though it is written nowhere in the chat."""
+    key = "12900000500"  # ANA_NO as the bank reads it
+    print("\nThe chat's own number as a pix key")
+    check("a WhatsApp number becomes area code + number", bank.phone_key(ANA_NO) == key)
+    check("...with the ninth digit an old account lacks", bank.phone_key("551280000500") == "12980000500")
+    check("...from a jid-less spelling too", bank.phone_key("+55 (12) 90000-0500") == key)
+    for bad in ("14155550100", "351912345678", "551233334444", "", None, "5512300005000"):
+        check(f"{bad!r} makes no pix key", bank.phone_key(bad) is None, str(bank.phone_key(bad)))
+    check("spellings of the number are that number",
+          bank.is_phone_key("+55 12 90000-0500", ANA_NO) and bank.is_phone_key(key, ANA_NO))
+    check("another number is not", not bank.is_phone_key("12900000501", ANA_NO))
+
+    w = World(seed=False)
+    w.evo.store(ANA_NO, "boa demais", from_me=False, name="Ana Teste")
+    w.stub.script = [w.send(amount="10.00", key=key)]
+    await w.say("@lisa manda um pix de 10 pra ana. o pix dela é esse nro de celular")
+    system = w.stub.calls[-1].get("system") if isinstance(w.stub.calls[-1], dict) else str(w.stub.calls[-1])
+    check("she is shown the number of the chat", key in str(system) or key in str(w.stub.calls[-1]),
+          str(w.stub.calls[-1])[-400:])
+    check("the bank is asked with the chat's number", w.to(BANK_NO) == [f"10,00 para {key}"],
+          f"bank {w.to(BANK_NO)}, he {w.to(OWNER_NO)}")
+    check("...and he is asked nothing", w.to(OWNER_NO) == [] and w.to(ANA_NO) == [])
+
+    w = World(seed=False)
+    w.stub.script = [w.send(amount="10.00", key="+55 12 90000-0500")]
+    await w.say("@lisa manda um pix de 10 pra ana, pix é o celular")
+    check("any spelling of it goes to the bank in the bank's form",
+          w.to(BANK_NO) == [f"10,00 para {key}"], str(w.to(BANK_NO)))
+
+    w = World(seed=False)
+    w.stub.script = [w.send(amount="10.00", key="12900000501")]
+    await w.say("@lisa manda um pix de 10 pra ana, pix é o celular")
+    check("a number that is not this chat's is still checked with him",
+          w.to(BANK_NO) == [] and w.payments.asking() is not None, str(w.to(BANK_NO)))
+
+    w = World(seed=False)
+    w.stub.script = [w.ask("Qual é o número?", amount="10.00"),
+                     w.send(amount="10.00", key=key, open_request=True)]
+    await w.say("@lisa manda um pix de 10 pra ana")
+    await w.say("o pix é o celular dela", jid=OWNER_JID)
+    check("from his own chat, the number of the chat he called her in is good too",
+          w.to(BANK_NO) == [f"10,00 para {key}"], f"bank {w.to(BANK_NO)}, he {w.to(OWNER_NO)}")
+
+
 def main() -> int:
     unit_checks()
     asyncio.run(graph_checks())
+    asyncio.run(chat_phone_checks())
     print(f"\n{_checks['pass']} passed, {_checks['fail']} failed")
     return 1 if _checks["fail"] else 0
 

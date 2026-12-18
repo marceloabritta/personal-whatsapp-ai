@@ -156,6 +156,28 @@ def same_key(a: str | None, b: str | None) -> bool | None:
     return x == y
 
 
+def phone_key(phone: str | None) -> str | None:
+    """The pix key a Brazilian WhatsApp number makes, in the form the bank's bot has read right
+    from him: area code and number, eleven digits ("5512900000500" -> "12900000500"). WhatsApp
+    still files some older accounts without the ninth digit ("551280000500"); the pix key has it.
+    None for a number from another country (a pix phone key is a Brazilian mobile) or anything
+    that is not a mobile number."""
+    d = re.sub(r"\D", "", phone or "")
+    if len(d) in (12, 13) and d.startswith("55"):
+        d = d[2:]
+    if len(d) == 10 and d[2] in "6789":  # an old mobile; 2 to 5 there is a landline
+        d = d[:2] + "9" + d[2:]
+    if len(d) != 11 or d[0] == "0" or d[2] != "9":
+        return None
+    return d
+
+
+def is_phone_key(key: str | None, phone: str | None) -> bool:
+    """Is this key that WhatsApp number, however either is spelled ("+55 12 90000-0500")?"""
+    want = phone_key(phone)
+    return want is not None and "@" not in (key or "") and phone_key(key) == want
+
+
 def emv_amount(code: str | None) -> int | None:
     """The amount a copia-e-cola code carries (EMV field 54), as cents; None when it carries none
     (the bank then reads it from the payee, or asks)."""
