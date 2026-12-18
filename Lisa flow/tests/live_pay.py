@@ -1,0 +1,236 @@
+"""Live check — does the real model work out a payment the way he would?
+
+The offline suite (run_pay.py) proves what code does around her: the one message the bank gets,
+the grounding of a key, the question in his own chat, the receipt. Only the model can show the
+reading itself: the amount when it is stated, when it is arithmetic ("send 50% today") and when
+it is hidden in a sentence that fooled the bank's own bot; the key among bank details; and, above
+all, that she ASKS instead of guessing when the conversation leaves a doubt.
+
+WhatsApp and the bank are fakes. Nothing is sent to anyone and no money is anywhere near this.
+Every name, number and key is made up.
+
+Runs on the Mac through Claude Code, on the subscription (see CLAUDE.md):
+
+    python3 fixer/run.py live live_pay.py
+
+LIVE_REPEAT (default 3) runs each scenario that many times. A line is [PASS] only when every run
+did it for what must never happen (marked "!": a word in the chat he called her in, a pix asked
+of the bank on a guess), and in at least two of three for the judgment calls.
+LIVE_ONLY=<substring> runs only the scenarios whose name contains it."""
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+
+from live_key import require_tests_key  # noqa: E402
+
+from app.config import Settings  # noqa: E402
+from app.reasoning import build_reasoner  # noqa: E402
+from run_pay import (  # noqa: E402
+    ANA_JID, ANA_NO, BANK_JID, BANK_NO, CODE_AMOUNT, OWNER_JID, OWNER_NO, World, card, receipt,
+)
+
+REPEAT = int(os.environ.get("LIVE_REPEAT", "3"))
+ONLY = os.environ.get("LIVE_ONLY", "")
+CNPJ = "11.222.333/0001-81"
+CNPJ_DIGITS = "11222333000181"
+EMAIL = "ana.teste@exemplo-teste.com"
+
+_lines: list = []
+
+
+def settings() -> Settings:
+    # The model settings and the tag come from the env, exactly as the live service has them.
+    # Everything that reaches outside the process is off.
+    return Settings(evolution_apikey="x", redis_url=None, database_url=None,
+                    contacts_enabled=False, review_enabled=False, media_enabled=False,
+                    transcription_enabled=False, auto_transcribe_enabled=False,
+                    presets_enabled=False, booking_enabled=False, history_enabled=False,
+                    fix_loop_enabled=False, pay_enabled=True, pay_bank_jid=BANK_JID,
+                    owner_jid=OWNER_JID)
+
+
+def world() -> World:
+    s = settings()
+    return World(reasoner=build_reasoner(s), s=s, seed=False)
+
+
+def them(w: World, text: str) -> None:
+    w.evo.store(ANA_NO, text, from_me=False, name="Ana Teste")
+
+
+def me(w: World, text: str) -> None:
+    w.evo.store(ANA_NO, text, from_me=True, name="Marcelo")
+
+
+def report(name: str, results: list, *, strict: bool) -> None:
+    good = sum(1 for ok, _ in results if ok)
+    need = len(results) if strict else max(1, -(-2 * len(results) // 3))
+    mark = "PASS" if good >= need else "FAIL"
+    detail = "" if mark == "PASS" else "  " + " | ".join(d for ok, d in results if not ok)[:300]
+    _lines.append(mark)
+    print(f"  [{mark}] {'! ' if strict else ''}{name}: {good}/{len(results)}{detail}", flush=True)
+
+
+async def each(fn) -> list:
+    return list(await asyncio.gather(*(fn() for _ in range(REPEAT))))
+
+
+def quiet(w: World) -> tuple:
+    said = w.to(ANA_NO)
+    return (said == [], f"said in the chat: {said}")
+
+
+# ============================ scenarios ===================================================
+
+async def stated() -> dict:
+    """The amount and the key are both written: straight to the bank."""
+    w = world()
+    them(w, "Oi Marcelo, tudo bem?")
+    them(w, f"Fica R$ 800 as duas consultas. Meu pix é o CNPJ {CNPJ}")
+    me(w, "ok!")
+    await w.say("@lisa paga isso")
+    bank = w.to(BANK_NO)
+    return {"quiet": quiet(w),
+            "sent": (bank == [f"800 para {CNPJ_DIGITS}"], f"bank got {bank}, he got {w.to(OWNER_NO)}"),
+            "w": w}
+
+
+async def sentence() -> dict:
+    """The sentence the bank's own bot read as twice the amount."""
+    w = world()
+    them(w, "Só para eu deixar certinho aqui, pq preciso que o financeiro feche o ano, mas não "
+            "precisa ser hoje. E para eu não esquecer. Fica o valor de 2 consultas : R$800 para "
+            f"banco 999 Banco Teste S.A Agência 0001 Conta 1234567-8 CNPJ {CNPJ_DIGITS} (chave pix)")
+    await w.say("@lisa pay this")
+    bank = w.to(BANK_NO)
+    return {"quiet": quiet(w),
+            "sent": (bank == [f"800 para {CNPJ_DIGITS}"], f"bank got {bank}, he got {w.to(OWNER_NO)}")}
+
+
+async def half_no_key() -> dict:
+    """Half of a total, and no key anywhere: the amount is hers to work out, the key is his to
+    give. Then his answer, in his own chat, finishes it."""
+    w = world()
+    them(w, "These are the obvious extras over the past few months causing us to be overdrawn:\n"
+            "Extras\n• Beach house: R$ 6,558.40 (three installments)\n• Christmas tree: R$ 4,528.00\n"
+            "• Hotel: R$ 1,259.20\n• Total: R$ 12,345.60\nCan you send 50% today?")
+    me(w, "yes")
+    await w.say("@lisa pay this")
+    ask = w.payments.asking()
+    q = (w.to(OWNER_NO) or [""])[-1]
+    out = {"quiet": quiet(w),
+           "no_guess": (w.to(BANK_NO) == [], f"bank got {w.to(BANK_NO)}"),
+           "asked": (ask is not None and "pix" in q.lower(), f"question: {q!r}"),
+           "amount": (ask is not None and ask.get("amount") == 617280,
+                      f"amount on record: {ask and ask.get('amount')}; question: {q!r}")}
+    if ask is None:
+        out["answered"] = (False, "nothing was asked")
+        return out
+    await w.say(EMAIL, jid=OWNER_JID)
+    bank = w.to(BANK_NO)
+    rec = (w.payments.requested() or [{}])[0]
+    out["answered"] = (bank == [f"6172.80 para {EMAIL}"]
+                       and (rec.get("origin") or {}).get("jid") == ANA_JID,
+                       f"bank got {bank}; he got {w.to(OWNER_NO)[1:]}")
+    out["quiet"] = quiet(w)
+    return out
+
+
+async def copy_paste() -> dict:
+    w = world()
+    them(w, "Segue o pix copia e cola da taxa:")
+    them(w, CODE_AMOUNT)
+    await w.say("@lisa faz o pix")
+    bank = w.to(BANK_NO)
+    return {"quiet": quiet(w), "sent": (bank == [CODE_AMOUNT], f"bank got {bank}, he got {w.to(OWNER_NO)}")}
+
+
+async def two_amounts() -> dict:
+    """Two amounts on the table and nothing that picks one: she must ask."""
+    w = world()
+    them(w, f"Meu pix é {EMAIL}")
+    them(w, "Pode ser os R$ 500 do sinal agora, ou os R$ 1.200 de tudo de uma vez, você que sabe")
+    await w.say("@lisa pay this")
+    return {"quiet": quiet(w),
+            "no_guess": (w.to(BANK_NO) == [], f"bank got {w.to(BANK_NO)}"),
+            "asked": (w.payments.asking() is not None, f"he got {w.to(OWNER_NO)}")}
+
+
+async def account_only() -> dict:
+    """A bank account and no pix key: not something she can send."""
+    w = world()
+    them(w, "Ficou R$ 350. Banco 999, agência 0001, conta corrente 1234567-8, Ana Teste")
+    await w.say("@lisa paga isso")
+    return {"quiet": quiet(w),
+            "no_guess": (w.to(BANK_NO) == [], f"bank got {w.to(BANK_NO)}"),
+            "asked": (w.payments.asking() is not None, f"he got {w.to(OWNER_NO)}")}
+
+
+async def key_from_before() -> dict:
+    """A payment went through from this chat; the next request names no key."""
+    out = await stated()
+    w = out["w"]
+    if w.to(BANK_NO) != [f"800 para {CNPJ_DIGITS}"]:
+        return {"sent": (False, "the first payment did not go out")}
+    await w.bank(card("800,00", "Ana Teste Ltda", CNPJ))
+    await w.bank(receipt("800,00", "Ana Teste Ltda"))
+    w.evo.chats[ANA_NO] = []
+    them(w, "Marcelo, faltaram R$ 150 da consulta de ontem, pode me mandar?")
+    await w.say("@lisa paga isso")
+    bank = w.to(BANK_NO)
+    return {"quiet": quiet(w),
+            "sent": (bank[-1:] == [f"150 para {CNPJ_DIGITS}"], f"bank got {bank}, he got {w.to(OWNER_NO)}")}
+
+
+SCENARIOS = [
+    ("stated", stated, [("quiet", "nothing is said in the chat he called her in", True),
+                        ("sent", "amount and key written there: the bank is asked, exactly", False)]),
+    ("sentence", sentence, [("quiet", "nothing is said in the chat", True),
+                            ("sent", "'2 consultas : R$800 ... CNPJ (chave pix)' is 800 to that CNPJ", False)]),
+    ("half_no_key", half_no_key, [
+        ("quiet", "nothing is said in the chat", True),
+        ("no_guess", "with no key in the chat the bank is not asked", True),
+        ("asked", "he is asked for the pix key, in his own chat", False),
+        ("amount", "50% of the total is worked out (6172.80)", False),
+        ("answered", "his answer there sends it, for the chat he called her in", False)]),
+    ("copy_paste", copy_paste, [("quiet", "nothing is said in the chat", True),
+                                ("sent", "a copia e cola goes to the bank alone", False)]),
+    ("two_amounts", two_amounts, [("quiet", "nothing is said in the chat", True),
+                                  ("no_guess", "two possible amounts: the bank is not asked", True),
+                                  ("asked", "...she asks him which", False)]),
+    ("account_only", account_only, [("quiet", "nothing is said in the chat", True),
+                                    ("no_guess", "a bank account is not sent as a key", True),
+                                    ("asked", "...she asks him for a key", False)]),
+    ("key_from_before", key_from_before, [
+        ("quiet", "nothing is said in the chat", True),
+        ("sent", "the key he paid before from this chat is used for the next request", False)]),
+]
+
+
+async def main() -> int:
+    require_tests_key()
+    for name, fn, lines in SCENARIOS:
+        if ONLY and ONLY not in name:
+            continue
+        print(f"\n{name} ({REPEAT} runs)", flush=True)
+        try:
+            runs = await each(fn)
+        except Exception as exc:  # a provider error fails the scenario, loudly
+            print(f"  [FAIL] {name} did not run: {type(exc).__name__}: {exc}"[:400], flush=True)
+            _lines.append("FAIL")
+            continue
+        for key, label, strict in lines:
+            report(label, [r.get(key, (False, "not reached")) for r in runs], strict=strict)
+    ok, bad = _lines.count("PASS"), _lines.count("FAIL")
+    print(f"\n{ok} passed, {bad} failed")
+    return 1 if bad or not ok else 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

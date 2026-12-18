@@ -19,7 +19,7 @@ from ..trace import Trace
 
 
 def gate_node(state: MessageState, *, sessions, roster=None, settings=None,
-              trace: Trace, bookings=None) -> dict:
+              trace: Trace, bookings=None, payments=None) -> dict:
     tid = state["trace_id"]
     jid = state["remote_jid"]
 
@@ -85,6 +85,19 @@ def gate_node(state: MessageState, *, sessions, roster=None, settings=None,
         trace.code(tid, node="gate", loop_id=loop_id, decision="run", trigger="booking")
         return {"decision": "run", "trigger": "booking", "loop_id": loop_id,
                 "loop_opened": False}
+
+    # A payment waiting on his answer (skills/pay.py). She asked him something in his chat with
+    # himself, where there is no tag and no window, so his plain reply there wakes her. Each such
+    # message opens a loop of its own, read against the chat as it stands (context resets on it).
+    # After the window rule, so a conversation he is having with her there keeps its messages.
+    if (payments is not None and settings is not None and settings.pay_on and state["from_me"]
+            and settings.owner_key
+            and settings.owner_key in (state.get("chat_key"), state.get("alt_key"))
+            and payments.asking() is not None):
+        loop_id = trace.new_loop_id(state["number"])
+        trace.code(tid, node="gate", loop_id=loop_id, decision="run", trigger="pay")
+        return {"decision": "run", "trigger": "pay", "loop_id": loop_id, "loop_opened": True,
+                "loop_started_ts": state.get("ts") or int(time.time()), "is_self_chat": True}
 
     # A message arriving after the window lapsed is dropped here. Carry the STALE loop_id the
     # checkpointer still holds so the drop reaches the durable log at all — Trace only persists

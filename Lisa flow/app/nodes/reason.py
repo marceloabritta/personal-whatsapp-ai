@@ -42,7 +42,7 @@ def _to_neutral(messages: list) -> list[dict]:
 
 async def reason_node(state: MessageState, *, reasoner, settings, trace: Trace,
                       directory=None, presets=None, history=None, evolution=None,
-                      echoes=None) -> dict:
+                      echoes=None, payments=None) -> dict:
     tid = state["trace_id"]
     domain = state.get("domain") or settings.default_domain
     locked_lang = state.get("session_lang")  # set once per loop; None right after a fresh tag
@@ -68,7 +68,8 @@ async def reason_node(state: MessageState, *, reasoner, settings, trace: Trace,
     # Asked for even with no address book and no presets: the calendar's block also says when a
     # chat is one-to-one, which its "who the meeting is with" rule reads, and that needs neither.
     context_block, patch = context_block_for(
-        domain, state, {"directory": directory, "settings": settings, "presets": presets})
+        domain, state, {"directory": directory, "settings": settings, "presets": presets,
+                        "payments": payments})
     seen_contacts = dict(patch.get("seen_contacts") or {})
     seen_people = dict(patch.get("seen_people") or {})
 

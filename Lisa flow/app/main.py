@@ -22,8 +22,11 @@ from contextlib import asynccontextmanager
 from fastapi import BackgroundTasks, FastAPI, Request, Response
 
 from .deps import build_deps
+from .fixdesk.text import parse_command
 from .graph import build_graph
+from .identity import matched_tag
 from .threads import make_thread_id
+from .whatsapp import extract_text
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("mary.webhook")
@@ -245,6 +248,26 @@ async def lifespan(app: FastAPI):
         deps.bookings.on_expired = owner_note_sender(deps)
         deps.bookings.start()
 
+    # Payments — the durable tier, what was still open at the last stop, and the sweeper that
+    # closes what ran out of time (telling him). Best-effort: with no database the payments live
+    # in memory, and a restart forgets the ones still waiting.
+    if deps.payments is not None:
+        from .pay.store import PayDB
+
+        if s.database_url:
+            pdb = PayDB(s.database_url, schema=s.log_schema)
+            try:
+                await pdb.open()
+                deps.payments.db = pdb
+                await deps.payments.load()
+                log.info('{"boot":"payments","open":%d}',
+                         len(deps.payments.requested()) + (1 if deps.payments.asking() else 0))
+            except Exception as exc:  # payments must never block startup
+                log.warning("payments durable tier disabled: %s", exc)
+                deps.payments.db = None
+        deps.payments.on_expired = deps.paydesk.on_expired
+        deps.payments.start()
+
     # History search — the index, the voice-note capture and the skill's store (app/history/).
     # Each part is switched on by its own HISTORY_* setting and is best-effort.
     from .history import runtime as history_runtime
@@ -276,6 +299,8 @@ async def lifespan(app: FastAPI):
             await reviewer.store.aclose()
         if deps.bookings is not None:
             await deps.bookings.aclose()
+        if deps.payments is not None:
+            await deps.payments.aclose()
         await deps.roster.aclose()
         if deps.presets is not None:
             await deps.presets.aclose()
@@ -335,6 +360,24 @@ async def webhook(request: Request, background: BackgroundTasks) -> Response:
 
     chat_jid = key.get("remoteJid") or ""
     deps = request.app.state.deps
+
+    desk = deps.paydesk
+    if desk is not None:
+        text = extract_text(data.get("message")).strip()
+        mine = bool(key.get("fromMe"))
+        # The bank's chat is never a conversation with her: the desk reads it with no model
+        # (app/pay/desk.py). The one exception is his own tagged message there.
+        if desk.is_bank_chat(key) and not (mine and matched_tag(text, deps.settings.tags)):
+            background.add_task(desk.handle_bank, body)
+            return Response(status_code=200)
+        # While she waits on his answer about a payment, the dispatcher sends her everything from
+        # his own chat, and that takes his "fix it" away from the fix desk's route. Hand it back.
+        fixdesk = getattr(request.app.state, "fixdesk", None)
+        if (fixdesk is not None and mine and desk.is_self_chat(key)
+                and parse_command(text) is not None and deps.payments.asking() is not None
+                and not deps.sessions.is_open(chat_jid)):
+            background.add_task(fixdesk.handle_reply, body)
+            return Response(status_code=200)
     thread_id = make_thread_id(deps.settings.evolution_instance, chat_jid)
     background.add_task(_run, request.app, body, thread_id)
     return Response(status_code=200)

@@ -15,6 +15,7 @@ from .calendar import CALENDAR
 from .confirm import ConfirmPolicy
 from .contacts import CONTACTS
 from .history import HISTORY
+from .pay import PAY
 from .render import LLMReadback, Programmatic
 from .setup import SETUP
 from .web import WEB
@@ -31,6 +32,9 @@ SKILLS: dict[str, Skill] = {
     # Booking matches only on the ask to FIND a time ("acha um horário pra mim e o Felipe"), which
     # says more than any single word the address book or the calendar claim ("agenda", "reunião").
     "booking": BOOKING,
+    # Pay matches only on the ORDER to pay ("paga isso", "faz o pix"), ahead of the calendar and
+    # the address book, whose words ("reunião", "contato") a request for money often carries.
+    "pay": PAY,
     "contacts": CONTACTS,
     "calendar": CALENDAR,
     "setup": SETUP,

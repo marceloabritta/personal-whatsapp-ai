@@ -394,7 +394,9 @@ async def context_node(
     window = settings.context_window_messages
 
     # A fresh @mary tag opens a new loop → start from a clean context window.
-    reset = state.get("trigger") == "tag"
+    # So does his answer to a question about a payment (trigger "pay", nodes/gate.py): her
+    # question went out from outside any loop, so it is only in the chat itself.
+    reset = state.get("trigger") in ("tag", "pay")
 
     # ...except for SETUP, which starts from nothing at all. Configuring the assistant is not a
     # conversation with history: it is a form. Seeding the usual 30 messages replayed the

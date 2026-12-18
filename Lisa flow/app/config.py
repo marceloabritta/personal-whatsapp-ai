@@ -173,6 +173,21 @@ class Settings(BaseSettings):
     dispatcher_url: str = "http://dispatcher:8090"
     lisa_forward_url: str = "http://lisa:8000/webhook"
 
+    # Paying for him (app/pay/, skills/pay.py). "@lisa pay this" in the chat where he was asked for
+    # money: she works out the amount and the pix key, asks his bank's WhatsApp assistant to start
+    # the pix, and forwards the receipt to that chat. He confirms in the bank's chat himself. Ships
+    # OFF, and is off without the bank's chat: PAY_BANK_JID is that chat's phone JID
+    # ("55...@s.whatsapp.net"), set in the deployment's env and never in the repo.
+    pay_enabled: bool = False
+    pay_bank_jid: str = ""
+    # The bank chat's hidden id ("...@lid"), when known. Left empty, it is asked of Evolution.
+    pay_bank_lid: str = ""
+    # How long she waits for the receipt after asking the bank, and for his answer to a question.
+    pay_wait_minutes: int = 30
+    pay_ask_minutes: int = 30
+    # How often payments that ran out of time are closed (he is told) and the holds asserted.
+    pay_sweep_seconds: int = 60
+
     # Contact memory — the address book (app/directory.py + app/tools/people.py).
     # Ships OFF, the way MEDIA_ENABLED and AUTO_TRANSCRIBE_ENABLED did.
     contacts_enabled: bool = False
@@ -201,7 +216,7 @@ class Settings(BaseSettings):
     # service by env. Everything here is observation only: it never touches the reply path.
     review_enabled: bool = False
     review_scope_version: str = ""      # only review loops with this prompt_version ("" = all)
-    review_judge_version: str = "v10"   # the rubric's identity; bump to re-score history
+    review_judge_version: str = "v11"   # the rubric's identity; bump to re-score history
     # "api": the reaper grades each session as it closes, with review_model on the API key.
     # "deferred": no judge call on the droplet; the daily Claude Code session on his Mac grades
     # what is pending (app/review/cli.py, fixer/judge-prompt.md), on the Claude subscription.
@@ -299,6 +314,11 @@ class Settings(BaseSettings):
     def booking_notes_on(self) -> bool:
         """His booking notes are a preset that only the booking skill reads."""
         return bool(self.presets_enabled and self.booking_enabled)
+
+    @property
+    def pay_on(self) -> bool:
+        """Payments need the switch, the bank's chat and his own chat (where she asks him)."""
+        return bool(self.pay_enabled and self.pay_bank_jid and self.owner_jid)
 
     @property
     def owner_key(self) -> str:

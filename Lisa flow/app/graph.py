@@ -61,7 +61,8 @@ def build_graph(deps: Deps, checkpointer=None):
     g.add_node(
         "gate",
         partial(gate_node, sessions=deps.sessions, roster=deps.roster,
-                settings=deps.settings, trace=deps.trace, bookings=deps.bookings),
+                settings=deps.settings, trace=deps.trace, bookings=deps.bookings,
+                payments=deps.payments),
     )
     g.add_node(
         "transcribe",
@@ -99,7 +100,7 @@ def build_graph(deps: Deps, checkpointer=None):
         "reason",
         partial(reason_node, reasoner=deps.reasoner, settings=deps.settings, trace=deps.trace,
                 directory=deps.directory, presets=deps.presets, history=deps.history,
-                evolution=deps.evolution, echoes=deps.echoes),
+                evolution=deps.evolution, echoes=deps.echoes, payments=deps.payments),
     )
     g.add_node(
         "confirm",
