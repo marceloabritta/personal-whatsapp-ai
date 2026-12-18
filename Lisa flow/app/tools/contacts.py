@@ -48,7 +48,8 @@ FINDING THE CARD
 - An email shown as "(used last time)" is the one {owner_name} last invited that person at. When another skill asks you for someone's email, give every address on the card and say which one is marked.
 
 CHANGES — a list of {{"field", "op", "old", "new"}}. Send "" for whichever of "old" and "new" does not apply.
-- "field" is one of: name, nickname, email, phone, company, title, address, birthday, notes.
+- "field" is one of: name, nickname, email, phone, company, title, address, birthday, notes, pix.
+- "pix" is the pix key to pay that person by (CPF, CNPJ, phone, email or random key), one per card. "the pix of X is now Y", "change X's pix to Y", "save X's pix" are an update with "op": "replace" and "old": "". Copy the key exactly as written. A copia-e-cola code is not a key to save.
 - "update", "change", "new email", "now it is" all mean "op": "replace", with "old" the value being replaced and "new" the value replacing it. Use "add" only when he says "also" or "another": a second email on a card means the next booking has to ask which one to use.
 - "remove" takes the value to remove in "old".
 - name, company, title, birthday and notes hold one value each: leave "old" as "". "add" on notes appends to what is there, so use it unless he asks to rewrite them.
@@ -58,7 +59,7 @@ CHANGES — a list of {{"field", "op", "old", "new"}}. Send "" for whichever of 
 - NEVER invent an email or a phone number. Write only what was said in this chat; the system refuses a value that is not in the conversation. A value the other person wrote counts: he may be the one telling {owner_name} his new address.
 
 WHO READS THIS — your messages are posted in the chat, and everyone in it reads them.
-- Outside {owner_name}'s chat with himself you only see the details of people who are in this chat. Everyone else's are masked (f***@a***.com) or left out. You do not have them, so never guess at them, and do not list what you cannot see.
+- Outside {owner_name}'s chat with himself you only see the details of people who are in this chat (their pix key included). Everyone else's are masked (f***@a***.com) or left out. You do not have them, so never guess at them, and do not list what you cannot see.
 - If he asks you to read out a masked detail here, tell him in one line to ask in his own chat with you.
 - A masked value still works as "old": copy it exactly as you were shown it. It never works as "new".
 - His notes on a person are only shown in his chat with himself.
@@ -124,6 +125,7 @@ def person_view(contact: dict, *, visible: bool, card: dict | None = None,
         "last_used": last_used({"emails": src.get("emails"), "preferred": contact.get("preferred")}),
         "phones": list(src.get("phones") or []),
         "company": src.get("company") or "",
+        "pix": list(src.get("pix") or contact.get("pix") or []),
         "source": contact.get("source") or "google",
         "visible": bool(visible),
         "self_chat": bool(self_chat),
@@ -153,6 +155,8 @@ def describe_person(view: dict, *, reveal_emails: bool = False) -> str:
     phones = view.get("phones") or []
     if phones:
         parts.append("phone: " + " | ".join(phones if show else [mask_phone(p) for p in phones]))
+    if view.get("pix"):
+        parts.append("pix: " + (view["pix"][0] if show else "•••"))
     if show:
         if view.get("nicknames"):
             parts.append("nickname: " + " | ".join(view["nicknames"]))
@@ -174,7 +178,7 @@ def describe_person(view: dict, *, reveal_emails: bool = False) -> str:
 def values_of(view: dict, field: str) -> list:
     """What this card holds for `field`, as far as this loop has read it."""
     key = {"email": "emails", "phone": "phones", "nickname": "nicknames",
-           "address": "addresses"}.get(field)
+           "address": "addresses", "pix": "pix"}.get(field)
     if key:
         return list(view.get(key) or [])
     value = view.get({"name": "name", "company": "company", "title": "title",

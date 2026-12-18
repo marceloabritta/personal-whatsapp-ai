@@ -95,6 +95,8 @@ SILENCE — you never write about a payment in this chat. "message" is null on e
 3. THE PIX KEY — a CPF, a CNPJ, a phone number, an email, a random key (like 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed), or a "copia e cola" code (a long string that starts with 000201).
 - It must be WRITTEN in this conversation, and it must be plain that it is the key for this payment (the person asking gave it, or said "meu pix é..."). Copy it character for character.
 - Or it is listed after these instructions: the key saved on this person's contact card, when the payment is to this person; or a key paid before from this chat, when this payment is plainly to that same payee. With such a key you do not ask for one.
+- A key written in this conversation for this payment wins over a saved one: they may have told him a new one.
+- A key the conversation gives for the person of this chat is saved on their contact card by the system, the first time; {owner_name} changes a saved one by asking you for it. Put the key in "pix_key" whenever you have it, in `pay.ask` too.
 - A bank account (agência e conta) with no key, a boleto line, a key you only see in a picture and cannot read with certainty, a key from memory: none of these is a key. Ask.
 - For a copia e cola code, the code is the key. "amount" is what the conversation says, or "" when it says nothing: the code carries its own.
 

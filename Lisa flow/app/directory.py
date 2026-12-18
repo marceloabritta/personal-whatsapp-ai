@@ -675,18 +675,23 @@ class Directory:
         else:  # no durable tier -> no write (a write with no record is not worth making)
             await self._apply_learned(job)
 
-    async def remember_pix(self, resource_name: str, key: str) -> bool:
-        """Put a pix key on a person's Google card, once a payment to it went through. True when
-        the card holds it afterwards. One attempt: a key that is not saved is still in the
-        payments' own record, and is asked for again at worst."""
+    async def remember_pix(self, resource_name: str, key: str) -> str:
+        """Learn a person's pix key, the way an email is learned: it goes on their Google card only
+        when the card has none. A card that already holds another key keeps it; changing it is his
+        to ask for (the contacts skill). Returns "saved", "same", "kept" (the card has another),
+        "no" (no such Google card, or the book is not ready) or "failed"."""
         c = self._contacts.get(resource_name)
         key = (key or "").strip()
         if not self._ready or self.people is None or c is None or not key \
                 or c.get("source") != GOOGLE:
-            return False
-        if any(k.lower() == key.lower() for k in c.get("pix") or []):
-            return True
-        return await self._write_pix(self.people.add_pix, resource_name, key)
+            return "no"
+        held = c.get("pix") or []
+        if any(k.lower() == key.lower() for k in held):
+            return "same"
+        if held:
+            return "kept"
+        ok = await self._write_pix(self.people.add_pix, resource_name, key)
+        return "saved" if ok else "failed"
 
     async def set_pix(self, resource_name: str, key: str) -> bool:
         """Make this the card's one pix key, replacing any it holds (he said which to use)."""

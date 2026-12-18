@@ -50,7 +50,7 @@ def pix_of(person: dict) -> list:
     for u in person.get("userDefined") or []:
         label = " ".join((u.get("key") or "").lower().split())
         value = (u.get("value") or "").strip()
-        if label in ("pix", "chave pix") and value and value not in out:
+        if _is_pix_label(label) and value and value not in out:
             out.append(value)
     return out
 
@@ -83,7 +83,8 @@ _SINGLE_FIELDS = {"name", "birthday", "notes"}
 # Both live on the card's first organization, so changing one must not lose the other.
 _ORG_FIELDS = {"company": "name", "title": "title"}
 
-FIELDS = (*_LIST_FIELDS, *_SINGLE_FIELDS, *_ORG_FIELDS)
+# The pix key to pay a person by: ONE per card, kept as a custom field labelled "Pix" (see pix_of).
+FIELDS = (*_LIST_FIELDS, *_SINGLE_FIELDS, *_ORG_FIELDS, "pix")
 
 # Transport failures where the request never reached Google, so a replay is safe. Reads only —
 # a mutation never replays here regardless (see the module docstring).
@@ -471,8 +472,7 @@ class GooglePeople:
                                  sources=SOURCES_CONTACT).execute()
             if pix_of(p) == [key]:
                 return p
-            others = [u for u in (p.get("userDefined") or [])
-                      if " ".join((u.get("key") or "").lower().split()) not in ("pix", "chave pix")]
+            others = [u for u in (p.get("userDefined") or []) if not _is_pix_label(u.get("key"))]
             body = {"etag": p.get("etag"), "metadata": p.get("metadata") or {},
                     "userDefined": [*others, {"key": PIX_LABEL, "value": key}]}
             return svc.people().updateContact(
@@ -523,6 +523,9 @@ def build_update(person: dict, changes: list) -> tuple:
             edited["birthdays"] = _birthday_entries(person.get("birthdays") or [], op, new)
         elif field == "notes":
             edited["biographies"] = _notes_entries(person.get("biographies") or [], op, new)
+        elif field == "pix":
+            edited["userDefined"] = _pix_entries(edited.get("userDefined",
+                                                            person.get("userDefined") or []), op, new)
         else:
             raise ChangeError(f"No such contact field: {field!r}.")
 
@@ -606,6 +609,30 @@ def _birthday_entries(existing: list, op: str, new: str) -> list:
     if existing and existing[0].get("date") == date:
         return existing
     return [{"date": date}]
+
+
+def _is_pix_label(label: str | None) -> bool:
+    return " ".join((label or "").lower().split()) in ("pix", "chave pix")
+
+
+def _pix_entries(existing: list, op: str, new: str) -> list:
+    """The card's custom fields with its pix key set to `new` (add and replace alike: a card holds
+    one, the one to pay that person by) or taken away (remove). Every other custom field is kept
+    whole. A value that is no pix key, or a one-time copia-e-cola code, is refused."""
+    from ..pay import bank
+
+    others = [dict(u) for u in existing if not _is_pix_label(u.get("key"))]
+    if op == "remove":
+        return others
+    kind = bank.key_kind(new)
+    if kind is None:
+        raise ChangeError(f"{new!r} is not a pix key (CPF, CNPJ, phone, email or random key).")
+    if kind == "copy_paste":
+        raise ChangeError("A copia-e-cola code is for one payment; it is not a key to save.")
+    key = bank.clean_key(new)
+    if [u.get("value") for u in existing if _is_pix_label(u.get("key"))] == [key]:
+        return [dict(u) for u in existing]
+    return [*others, {"key": PIX_LABEL, "value": key}]
 
 
 def _notes_entries(existing: list, op: str, new: str) -> list:

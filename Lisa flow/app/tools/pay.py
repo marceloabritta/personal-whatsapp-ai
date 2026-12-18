@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 
 from ..pay import bank
+from ..pay.desk import card_for
 from .base import ActionResult
 
 log = logging.getLogger("mary.pay.tool")
@@ -118,6 +119,23 @@ class PayService:
         of = _Q["of"][lg].format(amount=bank.fmt_brl(amount)) if amount is not None else ""
         return _Q[which][lg].format(key=key, of=of)
 
+    async def _learn(self, origin: dict, key: str | None, payee: str | None, said: str) -> str | None:
+        """A key the conversation gave for the person of the chat goes on their contact card, as
+        an email would: only when it is written in what was said (theirs, or his answer), and only
+        when the card has none yet. Best-effort and never in the way of the payment."""
+        if not key or not bank.key_in_text(key, said):
+            return None
+        card = card_for(self.directory, origin, key, payee)
+        if card is None:
+            return None
+        try:
+            did = await self.directory.remember_pix(card["resource_name"], bank.clean_key(key))
+        except Exception as exc:
+            log.warning("pay: key not learned (%s)", type(exc).__name__)
+            return "failed"
+        log.info('{"pay":"key_learned","did":"%s"}', did)
+        return did
+
     # --- send ----------------------------------------------------------------------------------
     async def _send(self, inputs: dict) -> ActionResult:
         p, desk = self.payments, self.desk
@@ -160,6 +178,8 @@ class PayService:
         if not grounded:
             return await ask("confirm_key", key)
 
+        learned = await self._learn(origin, key, payee, said)
+
         if p.recent_twin(origin, key, amount) is not None:
             return _ok("The bank was already asked for this a moment ago; nothing more was sent.")
 
@@ -174,9 +194,11 @@ class PayService:
                               note=bank.clean_note(inputs.get("note"), key),
                               loop_id=inputs.get("_loop_id"), lang=lang,
                               bank_msg_id=sent_id or None, text=text, record=record)
+        if learned == "saved":
+            await p.update(rec["pay_id"], card_saved="yes")
         return _ok(f"Asked the bank for a pix of {bank.fmt_brl(amount)}. He confirms it in the "
                    f"bank's chat; the receipt is forwarded when it comes.",
-                   pay_id=rec["pay_id"], requested=True)
+                   pay_id=rec["pay_id"], requested=True, learned=learned)
 
     # --- ask -----------------------------------------------------------------------------------
     async def _ask_verb(self, inputs: dict) -> ActionResult:
@@ -189,6 +211,9 @@ class PayService:
             amount = record.get("amount")
         key = (inputs.get("pix_key") or "").strip() or (record or {}).get("pix_key")
         payee = (inputs.get("payee") or "").strip() or (record or {}).get("payee")
+        if key and bank.key_kind(key) not in (None, "copy_paste"):
+            said = "\n".join(t for t in (inputs.get("_said"), (record or {}).get("excerpt")) if t)
+            await self._learn((record or {}).get("origin") or origin, key, payee, said)
         return await self._ask(inputs, origin, record, question[:600], amount=amount, key=key,
                                payee=payee, why=(inputs.get("why") or "").strip() or None)
 

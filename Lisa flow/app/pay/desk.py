@@ -66,6 +66,27 @@ _RECEIPT = {"pt": "Aqui está o comprovante do pix.", "en": "Here is the pix rec
 }
 
 
+def card_for(directory, origin: dict, key: str | None, payee: str | None) -> dict | None:
+    """The contact card a pix key belongs on, or None.
+
+    Only the person of a one-to-one chat, and only when the name the money goes to (the bank's,
+    once it has said; the conversation's before that) starts like theirs: he also pays other people
+    from a chat (the supplier his wife sent a quote from), and their key must not land on her card.
+    A copia-e-cola is a one-time code, never a key to keep."""
+    o = origin or {}
+    if directory is None or o.get("self") or o.get("kind") == "group" or not o.get("phone"):
+        return None
+    if not key or bank.key_kind(key) in (None, "copy_paste"):
+        return None
+    card = directory.chat_partner(o["phone"])
+    if card is None:
+        return None
+    paid = bank.first_name(payee)
+    theirs = {bank.first_name(n) for n in (card.get("name"), o.get("name"),
+                                           *(card.get("nicknames") or []))}
+    return card if paid and paid in theirs - {""} else None
+
+
 class PayDesk:
     def __init__(self, payments, evolution, echoes, settings) -> None:
         self.payments = payments
@@ -323,25 +344,8 @@ class PayDesk:
 
     # --- the key, on the payee's contact card ---------------------------------------------------
     def card_for(self, p: dict) -> dict | None:
-        """The contact card a paid key belongs on, or None.
-
-        Only the person of a one-to-one chat, and only when the bank's own name for who received
-        the money starts like theirs: he also pays other people from a chat (the supplier his wife
-        sent a quote from), and their key must not land on her card. A copia-e-cola is a one-time
-        code, never a key to keep."""
-        o = p.get("origin") or {}
-        d = self.directory
-        if d is None or o.get("self") or o.get("kind") == "group" or not o.get("phone"):
-            return None
-        if not p.get("pix_key") or bank.key_kind(p["pix_key"]) in (None, "copy_paste"):
-            return None
-        card = d.chat_partner(o["phone"])
-        if card is None:
-            return None
-        paid = bank.first_name(p.get("bank_payee"))
-        theirs = {bank.first_name(n) for n in (card.get("name"), o.get("name"),
-                                               *(card.get("nicknames") or []))}
-        return card if paid and paid in theirs - {""} else None
+        return card_for(self.directory, p.get("origin") or {}, p.get("pix_key"),
+                        p.get("bank_payee") or p.get("payee"))
 
     async def save_keys(self) -> None:
         """Every paid key not yet settled goes on its person's card (or is marked as nobody's).
@@ -358,15 +362,16 @@ class PayDesk:
                 await self.payments.update(p["pay_id"], card_saved="nobody")
                 continue
             try:
-                ok = await d.remember_pix(card["resource_name"], p["pix_key"])
+                did = await d.remember_pix(card["resource_name"], p["pix_key"])
             except Exception as exc:
                 log.warning("pay: pix key not saved on the card (%s)", type(exc).__name__)
                 tries = int(p.get("card_tries") or 0) + 1
                 await self.payments.update(p["pay_id"], card_tries=tries,
                                            **({"card_saved": "failed"} if tries >= 5 else {}))
                 continue
-            await self.payments.update(p["pay_id"], card_saved="yes" if ok else "failed")
-            log.info('{"pay":"key_on_card","saved":%s}', "true" if ok else "false")
+            await self.payments.update(p["pay_id"], card_saved={
+                "saved": "yes", "same": "yes", "kept": "kept"}.get(did, "failed"))
+            log.info('{"pay":"key_on_card","did":"%s"}', did)
 
     # --- the sweeper's note --------------------------------------------------------------------
     async def on_expired(self, record: dict) -> None:

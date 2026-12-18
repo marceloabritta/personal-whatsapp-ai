@@ -1692,6 +1692,61 @@ async def learned_id_checks() -> None:
     check("nothing in front of the model held the address", LEARNED_MAIL not in _shown_to_model(c))
 
 
+async def pix_checks() -> None:
+    print("\na pix key is a field of the card, changed by asking")
+    from app.skills.contacts import contacts_matcher
+    from app.tools.people import ChangeError, build_update, pix_of
+
+    other = {"key": "Site", "value": "ana.example"}
+    p = person("people/a", "Ana Teste", userDefined=[dict(other), {"key": "Pix", "value": "ana@ex.com"}])
+    body, fields, _ = build_update(p, [{"field": "pix", "op": "replace", "old": "", "new": "11 90000-0500"}])
+    check("replace: the card's one pix key becomes the new one, the other custom fields kept whole",
+          fields == ["userDefined"] and body["userDefined"] == [other, {"key": "Pix", "value": "11900000500"}],
+          str(body.get("userDefined")))
+    body, fields, _ = build_update(person("people/b", "Bia"), [{"field": "pix", "op": "add", "old": "",
+                                                                 "new": "bia@ex.com"}])
+    check("add on a card with none saves it", body["userDefined"] == [{"key": "Pix", "value": "bia@ex.com"}])
+    body, fields, _ = build_update(p, [{"field": "pix", "op": "remove", "old": "", "new": ""}])
+    check("remove takes it away, and only it", body["userDefined"] == [other])
+    _b, _f, noop = build_update(p, [{"field": "pix", "op": "replace", "old": "", "new": "ana@ex.com"}])
+    check("the same key again is no change", noop)
+    for bad in ("banco 260 conta 1234-5", "0002012658" + "0" * 60):
+        try:
+            build_update(p, [{"field": "pix", "op": "replace", "old": "", "new": bad}])
+            check(f"{bad[:20]!r} is refused", False)
+        except ChangeError:
+            check(f"{bad[:20]!r} is refused", True)
+    for text in ("@lisa muda o pix da Laura para 11900000500", "@lisa salva o pix dela",
+                 "@lisa atualiza o pix do Felipe", "@lisa change Ana's pix"):
+        check(f"routed to contacts: {text!r}", contacts_matcher(text) == "yes")
+    for text in ("@lisa faz o pix", "@lisa manda o pix pra ela", "@lisa paga agora o pix"):
+        check(f"not contacts: {text!r}", contacts_matcher(text) == "no")
+
+    c = Chat([person("people/f", "Felipe Dias", emails=["felipe@oldfirm.com"],
+                     userDefined=[{"key": "Pix", "value": "felipe@oldfirm.com"}])], self_chat=True)
+    c.evo.store("h1", "o pix do Felipe agora é 11900000999", from_me=True)
+    await c.say("@lisa muda o pix do Felipe para 11900000999", script=[
+        {"lang": "pt", "actions": [{"task": "contacts.find", "query": "felipe"}]},
+        {"lang": "pt", "actions": [{"task": "contacts.update", "contact_id": "people/f", "changes": [
+            {"field": "pix", "op": "replace", "old": "", "new": "11900000999"}]}]}])
+    card = c.last()
+    check("his card shows the old key and the new one",
+          "Pix: felipe@oldfirm.com → 11900000999" in card, card)
+    check("nothing is written before his yes", c.google.updates == [])
+    await c.say("sim", script=[])
+    check("his yes writes it on the Google card",
+          pix_of(c.google.db["people/f"]) == ["11900000999"], str(c.google.db["people/f"].get("userDefined")))
+    check("...and Lisa's own address book has it at once", c.directory.get("people/f")["pix"] == ["11900000999"])
+    check("the result says so", "Pix: 11900000999" in c.last(), c.last())
+
+    c = Chat([person("people/f", "Felipe Dias")], self_chat=True)
+    await c.say("@lisa salva o pix do Felipe 11900000777", script=[
+        {"lang": "pt", "actions": [{"task": "contacts.update", "contact_id": "people/f", "changes": [
+            {"field": "pix", "op": "replace", "old": "", "new": "11900000888"}]}]}])
+    check("a key that is not in the conversation is not proposed", c.google.updates == []
+          and "Pix" not in c.last())
+
+
 async def main() -> int:
     merge_checks()
     client_checks()
@@ -1724,6 +1779,7 @@ async def main() -> int:
     await value_checks()
     await rest_checks()
     await learned_id_checks()
+    await pix_checks()
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0
 

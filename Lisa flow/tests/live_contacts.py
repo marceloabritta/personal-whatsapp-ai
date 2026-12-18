@@ -47,7 +47,7 @@ from app.skills import confirm_policies, render_policies, resolve_gates, side_ef
 from app.skills.contacts import resolve_target  # noqa: E402
 from app.threads import make_thread_id  # noqa: E402
 from app.tools.contacts import ContactsService  # noqa: E402
-from app.tools.people import GooglePeople, card_view  # noqa: E402
+from app.tools.people import GooglePeople, card_view, pix_of  # noqa: E402
 from app.trace import build_trace  # noqa: E402
 from run_contacts_skill import ChatEvolution, FakeStore  # noqa: E402
 from run_step3 import StubCalendar  # noqa: E402
@@ -60,6 +60,8 @@ NEW = f"zeferino.novo.{STAMP}@example.com"
 # A card she only knows herself: in her memory (an in-memory store here), never in Google.
 LEARNED_NAME = "Quitéria Testolina"
 LEARNED_MAIL = f"quiteria.{STAMP}@example.com"
+PIX = f"zeferino.pix.{STAMP}@example.com"
+PIX_UUID = f"1b9d6bcd-bbfd-4b2d-9b5d-{STAMP:012d}"
 
 PASS = FAIL = 0
 
@@ -127,6 +129,17 @@ def google_checks(gp: GooglePeople) -> None:
 
         gp.apply_changes(rn, [{"field": "name", "op": "replace", "old": "", "new": f"{NAME} Junior"}])
         check("a rename lands", fresh(gp, rn)["name"] == f"{NAME} Junior", str(fresh(gp, rn)))
+
+        gp.apply_changes(rn, [{"field": "pix", "op": "replace", "old": "", "new": PIX}])
+        check("a pix key writes and reads back", pix_of(gp.read_card(rn)) == [PIX],
+              str(gp.read_card(rn).get("userDefined")))
+        gp.add_pix(rn, PIX_UUID)
+        check("add_pix adds beside it (the directory decides when to call it)",
+              pix_of(gp.read_card(rn)) == [PIX, PIX_UUID])
+        gp.set_pix(rn, PIX)
+        check("set_pix leaves one key", pix_of(gp.read_card(rn)) == [PIX])
+        gp.apply_changes(rn, [{"field": "pix", "op": "remove", "old": "", "new": ""}])
+        check("a pix key is removed", pix_of(gp.read_card(rn)) == [])
 
         batch = gp.read_cards([rn])
         check("the batch read returns the whole card", batch and batch[0]["resourceName"] == rn)
@@ -221,6 +234,21 @@ async def model_checks(s: Settings, gp: GooglePeople) -> None:
         check("his yes writes it to Google", fresh(gp, rn)["emails"] == [NEW], str(fresh(gp, rn)))
         check("and she reports it", NEW in c.last(), c.last())
 
+        # 1b. His pix key, changed by asking: once with an edit word, once in plain words.
+        for text, key in ((f"@lisa muda o pix do zeferino testolino para {PIX}", PIX),
+                          (f"@lisa o pix do zeferino testolino agora é {PIX_UUID}", PIX_UUID)):
+            c = Chat(s, gp, directory)
+            st = await c.say(text)
+            check(f"pix [{key[:12]}]: she routes it to contacts", st.get("domain") == "contacts",
+                  str(st.get("domain")))
+            check(f"pix [{key[:12]}]: a card asks before changing it",
+                  (st.get("pending_action") or {}).get("task") == "contacts.update" and key in c.last(),
+                  c.last())
+            await c.say("sim")
+            check(f"pix [{key[:12]}]: his yes puts it on the Google card",
+                  pix_of(gp.read_card(rn)) == [key], str(gp.read_card(rn).get("userDefined")))
+            check(f"pix [{key[:12]}]: and in her address book", (directory.get(rn) or {}).get("pix") == [key])
+
         # 2. A booking for a name the calendar's block cannot place, only the contacts search can
         #    ("Testolini"). Calendar has to ask contacts and come back with his address.
         for attempt in (1, 2):
@@ -298,7 +326,9 @@ async def model_checks(s: Settings, gp: GooglePeople) -> None:
 
 async def main() -> int:
     s = settings()
-    if not s.contacts_crud_on or not s.anthropic_api_key:
+    # On the Mac the model runs through Claude Code (fixer/run.py live), with no API key at all.
+    has_model = bool(s.anthropic_api_key) or os.environ.get("LLM_PROVIDER", "").lower() == "claude-code"
+    if not s.contacts_crud_on or not has_model:
         print("Needs GOOGLE_CONTACTS_REFRESH_TOKEN and ANTHROPIC_API_KEY in the env. See the top of "
               "this file.")
         return 2

@@ -733,15 +733,54 @@ async def graph_checks() -> None:
           "11900000500" in seen and EMAIL_KEY not in seen)
     check("...and the one that goes to the bank", w.to(BANK_NO)[-1] == "90,00 para 11900000500")
 
-    w = World()
+    w = World(seed=False)
     d, people = with_book(w)
     w.graph = build_graph(w.deps, MemorySaver())
-    w.stub.script = [w.send()]
+    w.evo.store(ANA_NO, f"Orçamento da Loja Teste: R$ 800. O pix da loja é {EMAIL_KEY}",
+                from_me=False, name="Ana Teste")
+    w.stub.script = [w.send(payee="Loja Teste Ltda")]
     await w.say("@lisa pay this")
     await w.bank(card("800,00", "Loja Teste Ltda", EMAIL_KEY))
     await w.bank(receipt("800,00", "Loja Teste Ltda"))
     check("a key paid to someone else from her chat does not go on her card",
           people.calls == [] and w.payments.done_since(0)[0]["card_saved"] == "nobody")
+
+    print("\nA key learned as it comes up in the conversation")
+    w = World(seed=False)
+    d, people = with_book(w)
+    w.graph = build_graph(w.deps, MemorySaver())
+    w.evo.store(ANA_NO, f"Meu pix é {EMAIL_KEY}. Te passo o valor depois", from_me=False, name="Ana Teste")
+    w.stub.script = [w.ask("Qual o valor?", key=EMAIL_KEY)]
+    await w.say("@lisa paga a Ana")
+    check("she wrote her key: it is on her card before anything is paid",
+          d.chat_partner(ANA_NO)["pix"] == [EMAIL_KEY] and w.to(BANK_NO) == [], str(people.calls))
+    w.stub.script = [w.send(amount="300.00", key=EMAIL_KEY, open_request=True)]
+    await w.say("300", jid=OWNER_JID)
+    check("...and the payment goes on as before", w.to(BANK_NO) == [f"300,00 para {EMAIL_KEY}"])
+
+    w = World(seed=False)
+    d, people = with_book(w)
+    w.graph = build_graph(w.deps, MemorySaver())
+    w.evo.store(ANA_NO, f"Pode mandar R$ 120. O pix dela é {EMAIL_KEY}", from_me=False, name="Ana Teste")
+    w.stub.script = [w.ask("Qual a chave?")]
+    await w.say("@lisa paga isso")
+    w.stub.script = [w.send(amount="120.00", key="11900000500", open_request=True)]
+    await w.say("a chave dela é 11900000500", jid=OWNER_JID)
+    check("his answer with her key, in his own chat, is learned for her card too",
+          d.chat_partner(ANA_NO)["pix"] == ["11900000500"], str(people.calls))
+
+    w = World(seed=False)
+    d, people = with_book(w)
+    people.fields["people/ana"].append({"key": "Pix", "value": UUID_KEY})
+    d.load([view(people._person("people/ana"))])
+    w.graph = build_graph(w.deps, MemorySaver())
+    w.evo.store(ANA_NO, f"Mudei de banco, meu pix agora é {EMAIL_KEY}. São R$ 50", from_me=False,
+                name="Ana Teste")
+    w.stub.script = [w.send(amount="50.00", key=EMAIL_KEY)]
+    await w.say("@lisa paga isso")
+    check("a new key written in the chat is the one paid", w.to(BANK_NO) == [f"50,00 para {EMAIL_KEY}"])
+    check("...but the card keeps the key it had: changing it is his to ask",
+          d.chat_partner(ANA_NO)["pix"] == [UUID_KEY] and people.calls == [], str(people.calls))
 
     w = World()
     d, people = with_book(w)
