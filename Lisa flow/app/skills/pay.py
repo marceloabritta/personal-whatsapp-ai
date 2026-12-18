@@ -67,9 +67,9 @@ _STR = {"type": "string"}
 _BOOL = {"type": "boolean"}
 
 PAY_TASK_SCHEMAS = {
-    "send": {"required": ["amount", "pix_key", "payee", "why", "open_request"],
+    "send": {"required": ["amount", "pix_key", "payee", "why", "note", "open_request"],
              "properties": {"amount": _STR, "pix_key": _STR, "payee": _STR, "why": _STR,
-                            "open_request": _BOOL}},
+                            "note": _STR, "open_request": _BOOL}},
     "ask": {"required": ["question", "amount", "pix_key", "payee", "why", "open_request"],
             "properties": {"question": _STR, "amount": _STR, "pix_key": _STR, "payee": _STR,
                            "why": _STR, "open_request": _BOOL}},
@@ -84,7 +84,7 @@ GUIDANCE = """Paying — {owner_name} told you to make a payment ("pay this", "p
 
 SILENCE — you never write about a payment in this chat. "message" is null on every turn of this skill: the people here must not read your questions about {owner_name}'s money. Anything you need from him goes in `pay.ask`, which the system delivers to his chat with himself.
 
-1. WHAT TO PAY — the request he is pointing at: the message he replied to, when he replied to one; otherwise the most recent thing in the chat that asks him for money, or what his own words describe ("paga os 800 da Bia"). One request, one payment.
+1. WHAT TO PAY — the request he is pointing at: the message he replied to, when he replied to one; otherwise the most recent thing in the chat that asks him for money, or what his own words describe ("paga os 800 da Bia", "pay the two lists she sent"). One request, one payment. Images and PDFs are attached after the transcript, but each belongs where its "(image)" or "(PDF)" line sits in it, at the time shown there: a picture from hours or days before is not "this" when something more recent in the chat asks him for money. When the most recent request is followed by another one he has not agreed to, do not add it in on your own: pay what he agreed to, or ask.
 
 2. THE AMOUNT — in reais.
 - Written there: use it.
@@ -94,12 +94,13 @@ SILENCE — you never write about a payment in this chat. "message" is null on e
 
 3. THE PIX KEY — a CPF, a CNPJ, a phone number, an email, a random key (like 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed), or a "copia e cola" code (a long string that starts with 000201).
 - It must be WRITTEN in this conversation, and it must be plain that it is the key for this payment (the person asking gave it, or said "meu pix é..."). Copy it character for character.
-- Or it is one of the keys listed after these instructions as paid before from this chat, and this payment is plainly to that same payee.
+- Or it is listed after these instructions: the key saved on this person's contact card, when the payment is to this person; or a key paid before from this chat, when this payment is plainly to that same payee. With such a key you do not ask for one.
 - A bank account (agência e conta) with no key, a boleto line, a key you only see in a picture and cannot read with certainty, a key from memory: none of these is a key. Ask.
 - For a copia e cola code, the code is the key. "amount" is what the conversation says, or "" when it says nothing: the code carries its own.
 
 4. DECIDE
-- Sure of both → `pay.send` with "amount", "pix_key", "payee" (who receives it, as the conversation names them) and "why" (one line: where the amount and the key came from).
+- Sure of both → `pay.send` with "amount", "pix_key", "payee" (who receives it, as the conversation names them), "why" (one line for {owner_name}'s records: where the amount and the key came from) and "note".
+- "note" is the one thing of yours the people in the chat he called you in will read: the system sends it under the bank's receipt, after its own line saying the receipt is there. Write how the amount was reached, briefly, one short line per part ("Extras: R$ 9.000,00 (50% de R$ 18.000,00)"), using only figures the people of that chat wrote or that follow from them. In the language of THAT chat. No pix key, nothing {owner_name} told you in private, no greeting, no sign-off. When the amount is simply the one that was asked for, "note" is "".
 - Anything missing or in doubt → `pay.ask`. "question": one short message to {owner_name}, in his language, that says what you already have and asks only for what is missing ("O valor é R$ 6.172,80 (50% de R$ 12.345,60). Qual é a chave pix da Ana?"). Put what you do know in "amount", "pix_key" and "payee", and "" where you do not know.
 - Never both, and never two payments in one turn.
 
@@ -169,12 +170,36 @@ def pay_context(state: dict, ctx: dict):
     if payments is None:
         return "\n\n" + "\n".join(lines)
 
+    directory = ctx.get("directory")
+    carded = None
+    if directory is not None and not here_self and state.get("chat_kind") != "group":
+        card = directory.chat_partner(state.get("phone")) if state.get("phone") else None
+        if card and card.get("pix"):
+            lines.append(f"Pix key saved on {card.get('name') or 'this person'}'s contact card "
+                         f"(the one to use for a payment to this person): "
+                         + ", ".join(card["pix"]) + ".")
+            carded = card
+
     known = payments.known_keys(state.get("chat_key"), state.get("alt_key"))
+    if carded is not None:
+        # The card says which key is this person's. An older key paid to them from this chat is
+        # no longer offered beside it; keys paid to OTHER people from here still are.
+        theirs = {bank.first_name(n) for n in (carded.get("name"), state.get("partner_name"),
+                                               *(carded.get("nicknames") or []))} - {""}
+        known = [k for k in known if bank.first_name(k.get("payee")) not in theirs]
     if known and not here_self:
+        # The payee on record is the bank's name for the account holder: a full legal name that
+        # rarely matches the name of the chat. Left bare, "Ana Paula Teste" read to her as someone
+        # other than "Ana Teste" and she asked for a key she already had. Code says when it is
+        # the person of this chat.
+        who = state.get("partner_name") if state.get("chat_kind") != "group" else None
         lines.append(f"Pix keys {owner} has paid from this chat before:")
-        lines += [f"- {k.get('payee') or 'payee not recorded'}: {k['pix_key']} "
-                  f"(last paid {bank.fmt_brl(k.get('amount'))} on {_day(k.get('at'), zone)})"
-                  for k in known]
+        for k in known:
+            payee = k.get("payee") or "payee not recorded"
+            if who and bank.first_name(payee) == bank.first_name(who):
+                payee = f"{who}, the person of this chat (the bank's name for them: {payee})"
+            lines.append(f"- {payee}: {k['pix_key']} (last paid {bank.fmt_brl(k.get('amount'))} "
+                         f"on {_day(k.get('at'), zone)})")
 
     ask = payments.asking() if here_self else None
     if ask:
@@ -190,8 +215,14 @@ def pay_context(state: dict, ctx: dict):
             f"OPEN REQUEST — {owner} asked you for a payment in {where}, and you asked him: "
             f"\"{ask.get('question')}\". So far: {'; '.join(have)}.")
         back = [k["pix_key"] for k in payments.known_keys(o.get("key"), o.get("alt_key"))]
+        if directory is not None and o.get("phone") and o.get("kind") != "group" and not o.get("self"):
+            card = directory.chat_partner(o["phone"])
+            back = list(dict.fromkeys([*((card or {}).get("pix") or []), *back]))
         if back:
-            lines.append("Keys paid before from that chat: " + ", ".join(back) + ".")
+            lines.append("Keys saved for, or paid before from, that chat: " + ", ".join(back) + ".")
+        if not o.get("self"):
+            lines.append(f"The \"note\" of this payment is read in that chat: write it in "
+                         f"\"{ask.get('origin_lang') or ask.get('lang') or 'pt'}\".")
         if ask.get("excerpt") and not o.get("self"):
             lines.append("What was said in that chat:\n<<<\n" + ask["excerpt"][-2500:] + "\n>>>")
     return "\n\n" + "\n".join(lines)

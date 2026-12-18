@@ -4,7 +4,8 @@ The bank's assistant is a WhatsApp bot. What it reads from him, as four months o
 messages to it show (measured on 2026-12-18):
 
     <amount> para <pix key>         his usual way: 25 times, and it read the amount and the key
-                                    right every time the key was a real one ("308.52" included)
+                                    right every time the key was a real one. The amount goes
+                                    the Brazilian way ("12.345,60"), which it also reads right
     <copia-e-cola code>             starts the payment the code describes
 
 and what it writes back:
@@ -38,6 +39,23 @@ def _fold(text: str | None) -> str:
     return "".join(c for c in t if not unicodedata.combining(c)).lower()
 
 
+def clean_note(note: str | None, key: str | None = None) -> str:
+    """Her explanation of the amount, as it may go under a receipt in someone's chat: a few short
+    lines at most, and never with the pix key in it. Anything else comes back empty, and the
+    receipt goes with its plain line alone."""
+    lines = [" ".join(ln.split()) for ln in str(note or "").splitlines()]
+    text = "\n".join(ln for ln in lines if ln)[:500]
+    if not text or len(text.splitlines()) > 6 or (key and key_in_text(key, text)):
+        return ""
+    return text
+
+
+def first_name(name: str | None) -> str:
+    """The first word of a name, folded: "Laura Penelope ..." and "Láura T." are both "laura"."""
+    words = re.findall(r"[a-z0-9]+", _fold(name))
+    return words[0] if words else ""
+
+
 # --- amounts ------------------------------------------------------------------------------
 
 def parse_amount(raw) -> int | None:
@@ -68,9 +86,11 @@ def fmt_brl(cents: int | None) -> str:
 
 
 def bank_amount(cents: int) -> str:
-    """The amount as he types it to the bank: "500", "308.52". No thousands separator: the bot
-    reads "1.000" as a thousand."""
-    return str(cents // 100) if cents % 100 == 0 else f"{cents // 100}.{cents % 100:02d}"
+    """The amount as it is written in Brazil, which is how he reads it in the bank's chat:
+    "12.345,60", "800,00". The bot reads that form right (his own messages to it, 2026-07 to 2026-11). The first payment went out as "12345.60": understood by
+    the bank, and hard for him to check at a glance."""
+    whole = f"{cents // 100:,}".replace(",", ".")
+    return f"{whole},{cents % 100:02d}"
 
 
 # --- pix keys -----------------------------------------------------------------------------

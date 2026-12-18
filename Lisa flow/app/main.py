@@ -148,10 +148,12 @@ async def lifespan(app: FastAPI):
         if not ok:
             log.warning("contacts disabled: %s", detail)
             deps.directory = None
-            for name in ("calendar", "contacts"):
+            for name in ("calendar", "contacts", "pay"):
                 tool = (deps.tools or {}).get(name)
                 if tool is not None:
                     tool.directory = None
+            if deps.paydesk is not None:
+                deps.paydesk.directory = None
         else:
             if s.database_url:
                 from .contactstore import ContactStore

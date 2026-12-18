@@ -36,7 +36,23 @@ SCOPES_READONLY = ["https://www.googleapis.com/auth/contacts.readonly"]
 # `organizations` is here for the card's company, which is what tells fifteen Felipes apart and what
 # a search by company reads. Changing this list changes the sync request, and a sync token only
 # works with the parameters that minted it — `list_all` recovers from that with a full sweep.
-PERSON_FIELDS = "names,nicknames,emailAddresses,phoneNumbers,organizations,metadata"
+#
+# `userDefined` is where a person's pix key lives: a custom field labelled "Pix", which his phone's
+# contacts app shows on the card. The pay skill reads it from the mirror and writes it after a
+# payment went through (`add_pix`).
+PERSON_FIELDS = "names,nicknames,emailAddresses,phoneNumbers,organizations,userDefined,metadata"
+PIX_LABEL = "Pix"
+
+
+def pix_of(person: dict) -> list:
+    """The pix keys on a card: every custom field labelled "Pix" (or "Chave Pix"), in order."""
+    out = []
+    for u in person.get("userDefined") or []:
+        label = " ".join((u.get("key") or "").lower().split())
+        value = (u.get("value") or "").strip()
+        if label in ("pix", "chave pix") and value and value not in out:
+            out.append(value)
+    return out
 
 # The whole card, read fresh when one is being shown or changed. Never part of the sync: nothing in
 # the reply path needs a birthday, and the mirror has no reason to hold anyone's notes.
@@ -127,6 +143,7 @@ def view(person: dict) -> dict:
         "phones": list(dict.fromkeys(p.get("canonicalForm") or p.get("value") or ""
                                      for p in (person.get("phoneNumbers") or []))),
         "company": ((person.get("organizations") or [{}])[0].get("name") or "").strip(),
+        "pix": pix_of(person),
         "deleted": bool(meta.get("deleted")),
         "source": "google",
     }
@@ -424,6 +441,43 @@ class GooglePeople:
             return svc.people().updateContact(
                 resourceName=resource_name, updatePersonFields="emailAddresses",
                 body=body).execute()
+
+    def add_pix(self, resource_name: str, key: str) -> dict:
+        """Put one pix key on a card, as a custom field labelled "Pix". Read-modify-write against
+        FRESH data in one call, like `add_email`, and for the same reason: updatePersonFields
+        replaces the whole field, so every custom field already there is sent back whole. A no-op
+        when the card already holds that key."""
+        with self._write_lock:
+            svc = self._service()
+            p = svc.people().get(resourceName=resource_name, personFields=PERSON_FIELDS,
+                                 sources=SOURCES_CONTACT).execute()
+            if any(k.lower() == key.lower() for k in pix_of(p)):
+                return p
+            body = {
+                "etag": p.get("etag"),
+                "metadata": p.get("metadata") or {},
+                "userDefined": [*(p.get("userDefined") or []), {"key": PIX_LABEL, "value": key}],
+            }
+            return svc.people().updateContact(
+                resourceName=resource_name, updatePersonFields="userDefined",
+                personFields=PERSON_FIELDS, body=body).execute()
+
+    def set_pix(self, resource_name: str, key: str) -> dict:
+        """Make `key` the card's one pix key: every custom field labelled "Pix" is replaced by
+        it, and every other custom field is sent back whole. For when he says which key to use."""
+        with self._write_lock:
+            svc = self._service()
+            p = svc.people().get(resourceName=resource_name, personFields=PERSON_FIELDS,
+                                 sources=SOURCES_CONTACT).execute()
+            if pix_of(p) == [key]:
+                return p
+            others = [u for u in (p.get("userDefined") or [])
+                      if " ".join((u.get("key") or "").lower().split()) not in ("pix", "chave pix")]
+            body = {"etag": p.get("etag"), "metadata": p.get("metadata") or {},
+                    "userDefined": [*others, {"key": PIX_LABEL, "value": key}]}
+            return svc.people().updateContact(
+                resourceName=resource_name, updatePersonFields="userDefined",
+                personFields=PERSON_FIELDS, body=body).execute()
 
     def create(self, name: str, email: str) -> dict:
         """Create a person. Runs once — a replay would duplicate them (no idempotency key)."""

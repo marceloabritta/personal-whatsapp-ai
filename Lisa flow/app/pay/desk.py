@@ -7,7 +7,8 @@
       "informe o valor" / "informe a chave"   answered with the amount or the key, once each.
       a refusal      (over the channel's limit, cancelled by him) closes the payment, quietly:
                      the bank has just told him so itself.
-      the receipt    forwarded, image and caption, to the chat he called her in.
+      the receipt    its image forwarded to the chat he called her in, under her own header and
+                     line, with her short account of how the amount was reached.
   - writes to him, in his chat with himself, when she needs an answer or something went wrong;
   - closes what ran out of time.
 
@@ -59,6 +60,10 @@ _T = {
         "en": "I had no answer from you about the payment{to}, so I closed the request. Call me again in that chat."},
     "to": {"pt": " para {who}", "en": " to {who}"},
 }
+# The line over a forwarded receipt, in the language of the chat it goes to.
+_RECEIPT = {"pt": "Aqui está o comprovante do pix.", "en": "Here is the pix receipt.",
+            "es": "Aquí está el comprobante del pix.",
+}
 
 
 class PayDesk:
@@ -71,6 +76,7 @@ class PayDesk:
         self.retry_pause = 1.5  # seconds before a receipt's download is tried again
         self._seen: list[str] = []
         self._lids_asked = False
+        self.directory = None  # the address book (app/directory.py), attached in deps when on
         self._bank_keys = {chat_key(settings.pay_bank_jid)} - {""}
         if settings.pay_bank_lid:
             self._bank_keys.add(chat_key(settings.pay_bank_lid))
@@ -272,19 +278,28 @@ class PayDesk:
                 return "receipt_other_amount"
             return "receipt_unmatched"
         origin = p.get("origin") or {}
-        ok = await self._forward(msg_id, message, read["text"], origin)
+        ok = await self._forward(msg_id, message, self.receipt_caption(p), origin)
         await self.payments.close(p["pay_id"], "done", reason="receipt",
                                   bank_payee=read["payee"] or p.get("bank_payee"),
                                   receipt_id=msg_id, forwarded=ok)
+        await self.save_keys()
         if not ok:
             await self.say(p, "forward_failed")
             return "receipt_not_forwarded"
         return "receipt_forwarded"
 
+    def receipt_caption(self, p: dict) -> str:
+        """What goes under the receipt in the chat he called her in: her header, one plain line,
+        and her short account of how the amount was reached when there was one to give. Not the
+        bank's own caption: that is written to him, not to the person he paid."""
+        code = (p.get("origin_lang") or p.get("lang") or "pt")[:2].lower()
+        line = _RECEIPT.get(code, _RECEIPT["en"])
+        note = (p.get("note") or "").strip()
+        return frame(f"{line}\n{note}" if note else line, self.s.owner_name, code)
+
     async def _forward(self, msg_id: str | None, message: dict, caption: str,
                        origin: dict) -> bool:
-        """The bank's image, with the bank's own words under it, into the chat he asked in. Sent
-        with no header of hers: it is the bank's receipt, exactly as he would forward it."""
+        """The bank's image into the chat he asked in, under `caption`."""
         if not msg_id or not origin.get("jid"):
             return False
         node = message.get("imageMessage") or message.get("documentMessage") or {}
@@ -305,6 +320,53 @@ class PayDesk:
             caption=caption)
         self._echo([origin.get("jid"), origin.get("alt_jid")], sent_id)
         return sent_id is not None
+
+    # --- the key, on the payee's contact card ---------------------------------------------------
+    def card_for(self, p: dict) -> dict | None:
+        """The contact card a paid key belongs on, or None.
+
+        Only the person of a one-to-one chat, and only when the bank's own name for who received
+        the money starts like theirs: he also pays other people from a chat (the supplier his wife
+        sent a quote from), and their key must not land on her card. A copia-e-cola is a one-time
+        code, never a key to keep."""
+        o = p.get("origin") or {}
+        d = self.directory
+        if d is None or o.get("self") or o.get("kind") == "group" or not o.get("phone"):
+            return None
+        if not p.get("pix_key") or bank.key_kind(p["pix_key"]) in (None, "copy_paste"):
+            return None
+        card = d.chat_partner(o["phone"])
+        if card is None:
+            return None
+        paid = bank.first_name(p.get("bank_payee"))
+        theirs = {bank.first_name(n) for n in (card.get("name"), o.get("name"),
+                                               *(card.get("nicknames") or []))}
+        return card if paid and paid in theirs - {""} else None
+
+    async def save_keys(self) -> None:
+        """Every paid key not yet settled goes on its person's card (or is marked as nobody's).
+        Run after a receipt and on every sweep, so a card that was not readable then (the address
+        book still loading, Google away) gets its key on a later pass. A week, then it is left."""
+        d = self.directory
+        if d is None or not d.ready:
+            return
+        for p in self.payments.done_since(self.payments.clock() - 7 * 86400):
+            if p.get("card_saved") is not None:
+                continue
+            card = self.card_for(p)
+            if card is None:
+                await self.payments.update(p["pay_id"], card_saved="nobody")
+                continue
+            try:
+                ok = await d.remember_pix(card["resource_name"], p["pix_key"])
+            except Exception as exc:
+                log.warning("pay: pix key not saved on the card (%s)", type(exc).__name__)
+                tries = int(p.get("card_tries") or 0) + 1
+                await self.payments.update(p["pay_id"], card_tries=tries,
+                                           **({"card_saved": "failed"} if tries >= 5 else {}))
+                continue
+            await self.payments.update(p["pay_id"], card_saved="yes" if ok else "failed")
+            log.info('{"pay":"key_on_card","saved":%s}', "true" if ok else "false")
 
     # --- the sweeper's note --------------------------------------------------------------------
     async def on_expired(self, record: dict) -> None:

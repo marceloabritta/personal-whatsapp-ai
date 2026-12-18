@@ -159,7 +159,7 @@ services:
       # Anthropic prompt caching: the part of a prompt that repeats from one call to the next is
       # read back at a tenth of the input price. "false" sends the requests as they were before.
       PROMPT_CACHE_ENABLED: "true"
-      PROMPT_VERSION: "2026-12-18-pay"
+      PROMPT_VERSION: "2026-12-18-pay-2"
       # Automatic transcription — the roster-driven ambient path. Nothing is transcribed until
       # a chat is enrolled via "@lisa setup" in the chat with myself.
       AUTO_TRANSCRIBE_ENABLED: "true"
@@ -197,7 +197,7 @@ services:
       # what closed since (fixer/task-prompt.md, `run.py judge-pull`), on the Claude subscription.
       # "api" grades each session as it closes, with REVIEW_MODEL, as before.
       REVIEW_MODE: deferred
-      REVIEW_SCOPE_VERSION: "2026-12-18-pay"
+      REVIEW_SCOPE_VERSION: "2026-12-18-pay-2"
       REVIEW_JUDGE_VERSION: "v11"
       REVIEW_MODEL: claude-opus-4-8
       # The fix loop (app/fixdesk/): a session the judge found a mistake in becomes a case; his
