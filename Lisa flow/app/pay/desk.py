@@ -81,6 +81,8 @@ class PayDesk:
         s = self.s
         bank = [s.pay_bank_jid] + [f"{k}@lid" for k in sorted(self._bank_keys)
                                    if k != chat_key(s.pay_bank_jid)]
+        # His own id may only be known after boot (settings.owner_jid is filled in the lifespan),
+        # so this is read again every time rather than once at construction.
         mine = [s.owner_jid] + ([f"{owner_lid}@lid"] if owner_lid else [])
         self.payments.bank_jids = [j for j in dict.fromkeys(bank) if j]
         self.payments.self_jids = [j for j in dict.fromkeys(
@@ -90,6 +92,7 @@ class PayDesk:
         """The hidden ids (@lid) of the bank's chat and of his own. WhatsApp delivers both chats
         under them, and the dispatcher holds a chat by the id a message arrives with. Asked of
         Evolution once; a miss is asked again on the next payment."""
+        self._sync_jids()
         if self._lids_asked:
             return
         try:
