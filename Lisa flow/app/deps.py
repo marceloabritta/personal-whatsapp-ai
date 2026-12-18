@@ -53,6 +53,10 @@ class Deps:
     history: Any = None
     # Bookings she is arranging (app/booking/store.py). None = BOOKING_ENABLED is off.
     bookings: Any = None
+    # Payments she is handling (app/pay/store.py) and the desk that works the bank's chat
+    # (app/pay/desk.py). None = PAY_ENABLED is off, or the bank's chat is not configured.
+    payments: Any = None
+    paydesk: Any = None
 
 
 def build_deps(settings: Settings | None = None) -> Deps:
@@ -139,6 +143,21 @@ def build_deps(settings: Settings | None = None) -> Deps:
             btool.bookings = bookings
             btool.presets = presets
 
+    # Payments: in memory here, the durable tier and the sweeper attached in the lifespan.
+    payments = paydesk = None
+    if settings.pay_on:
+        from .booking.hold import DispatcherHold
+        from .pay.desk import PayDesk
+        from .pay.store import Payments
+
+        payments = Payments(settings, hold=DispatcherHold(settings.dispatcher_url,
+                                                          settings.lisa_forward_url))
+        paydesk = PayDesk(payments, evolution, echoes, settings)
+        ptool = tools.get("pay")
+        if ptool is not None:
+            ptool.payments = payments
+            ptool.desk = paydesk
+
     # The reasoner builds its default (calendar) schema itself; the reason node passes the
     # routed skill's per-call schema each turn. No merged schema, no MCP tools in v1.
     return Deps(
@@ -161,4 +180,6 @@ def build_deps(settings: Settings | None = None) -> Deps:
         presets=presets,
         history=build_history_runtime(settings, evolution, transcription),
         bookings=bookings,
+        payments=payments,
+        paydesk=paydesk,
     )

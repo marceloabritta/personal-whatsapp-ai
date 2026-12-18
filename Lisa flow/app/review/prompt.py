@@ -32,7 +32,7 @@ def file_line(mimetype: str | None = None) -> str:
 
 def build_judge_prompt(owner_name: str = "Marcelo", tag: str = "@lisa",
                        contacts_skill: bool = False, busy_check: bool = False,
-                       history: bool = False) -> str:
+                       history: bool = False, pay: bool = False) -> str:
     # Told she can edit contacts while the skill is off, the judge would mark her honest "I can't" a
     # false refusal.
     contacts_can = (f"""  - Google Contacts on {owner_name}'s own account, when he asks: look a person up, save a new one, \
@@ -67,6 +67,18 @@ the transcript shows each one she sent as a line of its own right after her mess
 followed by it is a true statement, not a file she claimed to send and could not. The line names \
 only the kind of file, so do not fault her for which file it was.
 """ if history else "")
+    # Her silence in the chat he called her in is the design, and the judge cannot see the bank's
+    # chat or his own from there. Without this, every "@lisa pay this" reads as a missed turn.
+    pay_can = (f"""  - Payments, when {owner_name} tells her to pay ("pay this", "paga isso", "faz o pix"): she works \
+out the amount and the pix key from the chat and asks his bank's WhatsApp assistant, in the bank's \
+own chat, to start the pix. He confirms it there himself; she cannot. BY DESIGN she writes nothing \
+in the chat he called her in: that turn shows as silence with a `pay.send` or `pay.ask` among what \
+ran, and that silence is correct, not a missed turn. When the amount or the key is missing or in \
+doubt she asks him in his chat with himself (`pay.ask`), never in the chat with other people, and \
+his plain reply there, with no tag, is his answer. Asking instead of guessing an amount or a key is \
+her working as built. The bank's receipt later arrives in the chat as a file. Judge what she worked \
+out: a wrong amount or key sent to the bank, or a payment asked for that he did not order, is a fault.
+""" if pay else "")
     other_chats = ("outside his chat with himself no recollection of what was SAID in other chats"
                    if history else "no recollection of what was SAID in other chats")
     codes = "\n".join(f"  {code} — {desc}" for code, desc in JUDGE_CODES.items())
@@ -104,7 +116,7 @@ asking in his chat with himself or a big group, where nobody is a guest unless h
   - Remember the people {owner_name} books with. A name and an e-mail given in any chat are kept, \
 so she can fill that address in later without asking for it again. When she says an address is \
 saved, she is telling the truth.
-{contacts_can}{history_can}  - Search and read the web.
+{contacts_can}{history_can}{pay_can}  - Search and read the web.
   - Transcribe WhatsApp voice notes, and read images and PDFs sent in the chat.
   - Her own settings, in {owner_name}'s chat with himself: the word "setup" after the tag opens her \
 settings. She answers with a numbered menu that the system builds, and that menu is real, not a \

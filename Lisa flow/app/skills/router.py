@@ -43,6 +43,7 @@ _CLASSIFY_SYSTEM = (
     '{contacts_rule}'
     '{history_rule}'
     '{booking_rule}'
+    '{pay_rule}'
     '- "web": anything else — general questions, chit-chat, or looking something up online.\n'
     'Respond ONLY as JSON, e.g. {"domain": "calendar"}.'
 )
@@ -78,6 +79,14 @@ _BOOKING_RULE = (
     "(\"agendar amanhã 15h\") is calendar.\n"
 )
 
+_PAY_RULE = (
+    '- "pay": {owner} tells the assistant to pay someone or to make a pix or a transfer ("paga '
+    "isso\", \"pay this\", \"faz o pix pra ela\", \"manda os 800\"), or answers a question the "
+    "assistant asked him about a payment it is handling (a pix key, an amount, \"sim, essa "
+    "chave\", \"cancela o pagamento\"). Asking what a pix is, or booking a meeting about a "
+    "payment, is not pay.\n"
+)
+
 # Added to the setup line only when presets are on, so with them off the classifier is not told
 # about a setting the setup skill cannot change.
 _PRESETS_CLAUSE = (
@@ -94,11 +103,13 @@ def _classify_system(owner: str, domains: list[str] | None = None,
     rule = _CONTACTS_RULE if domains and "contacts" in domains else ""
     history = _HISTORY_RULE if domains and "history" in domains else ""
     booking = _BOOKING_RULE if domains and "booking" in domains else ""
+    pay = _PAY_RULE if domains and "pay" in domains else ""
     text = _CLASSIFY_SYSTEM
     if presets:
         text = text.replace("chats. Only ever offered", _PRESETS_CLAUSE + "Only ever offered", 1)
     return (text.replace("{contacts_rule}", rule).replace("{history_rule}", history)
-            .replace("{booking_rule}", booking).replace("{owner}", owner or "the owner"))
+            .replace("{booking_rule}", booking).replace("{pay_rule}", pay)
+            .replace("{owner}", owner or "the owner"))
 
 
 def _neutral(messages: list) -> list[dict]:
@@ -155,6 +166,11 @@ async def route_domain(state: dict, settings, *, reasoner=None) -> tuple[str, st
     from_owner = bool(state.get("from_me"))
     entry = [n for n in allowed if from_owner or not SKILLS[n].owner_only]
     loop_domain = state.get("loop_domain")
+
+    # His answer, in his own chat, to a question she asked about a payment (nodes/gate.py): the
+    # gate woke her for that and nothing else, so no matcher or classifier re-decides it.
+    if state.get("trigger") == "pay" and "pay" in entry:
+        return "pay", "pay_answer"
 
     # 0. A loop whose skill HOLDS it keeps its untagged follow-ups, before any matcher runs.
     #    Setup is a mode: "reuniões de 30 min" inside it is a preset, not a booking.

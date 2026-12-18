@@ -1,0 +1,191 @@
+"""The pay skill's handler: ask the bank for a pix, ask him what is missing, or let a request go.
+
+Built from settings alone like every handler; deps attaches the payments record (`payments`) and
+the desk that writes to the bank and to him (`desk`).
+
+The model says what it worked out. Code decides whether that is enough to ask the bank:
+
+  - the key must be a pix key at all, and must be WRITTEN in what she read (the chat, his answer),
+    or be a key he has paid from that chat before. A key she saw only in a picture, or half
+    remembered, becomes a question to him instead of a request to the bank.
+  - the amount must be plain digits, unless a copia-e-cola code carries its own.
+
+Anything short of that turns `send` into `ask`, here, in code. Every result is ok: nothing this
+skill does is ever said in the chat he called her in, so there is nothing for a read-back to
+tell the people there."""
+from __future__ import annotations
+
+import logging
+
+from ..pay import bank
+from .base import ActionResult
+
+log = logging.getLogger("mary.pay.tool")
+
+_Q = {
+    "no_key": {"pt": "Qual é a chave pix para esse pagamento{of}?",
+               "en": "What is the pix key for this payment{of}?"},
+    "bad_key": {"pt": "\"{key}\" não parece uma chave pix (CPF, CNPJ, telefone, e-mail, chave "
+                      "aleatória ou copia e cola). Qual é a chave{of}?",
+                "en": "\"{key}\" does not look like a pix key (CPF, CNPJ, phone, email, random "
+                      "key or a copy-and-paste code). What is the key{of}?"},
+    "no_amount": {"pt": "Qual o valor do pix para a chave {key}?",
+                  "en": "How much is the pix to the key {key}?"},
+    "confirm_key": {"pt": "Entendi a chave pix {key}{of}, mas ela não está escrita na conversa. "
+                          "Está certa? Responda \"sim\" ou me mande a chave.",
+                    "en": "I read the pix key {key}{of}, but it is not written in the chat. Is it "
+                          "right? Answer \"yes\" or send me the key."},
+    "what": {"pt": "O que devo pagar: qual o valor e qual a chave pix?",
+             "en": "What should I pay: how much, and to which pix key?"},
+    "of": {"pt": " de {amount}", "en": " of {amount}"},
+}
+
+
+def _lang(code: str | None) -> str:
+    return "pt" if (code or "pt").lower().startswith("pt") else "en"
+
+
+def _ok(summary: str, **data) -> ActionResult:
+    return {"ok": True, "summary": summary, "data": data or {}}
+
+
+class PayService:
+    """Local tool handler for the `pay` domain."""
+
+    def __init__(self, settings) -> None:
+        self.s = settings
+        self.payments = None   # pay.store.Payments, attached in deps
+        self.desk = None       # pay.desk.PayDesk, attached in deps
+
+    async def run(self, verb: str, inputs: dict) -> ActionResult:
+        if self.payments is None or self.desk is None:
+            return {"ok": False, "error": "unavailable", "summary": "Payments are not set up."}
+        if not inputs.get("_owner"):
+            # Only his own message asks for a payment. Someone else speaking while a window is
+            # open changes nothing and is told nothing.
+            return _ok("Ignored: only his own message can ask for a payment.")
+        try:
+            if verb == "send":
+                return await self._send(inputs)
+            if verb == "ask":
+                return await self._ask_verb(inputs)
+            if verb == "drop":
+                return await self._drop(inputs)
+        except Exception as exc:  # never raise into the graph
+            log.exception("pay.%s failed", verb)
+            return {"ok": False, "error": "internal", "summary": f"pay.{verb} failed: {type(exc).__name__}"}
+        return {"ok": False, "error": "validation", "summary": f"Unknown pay verb: {verb}."}
+
+    # --- shared --------------------------------------------------------------------------------
+    def _origin(self, inputs: dict) -> dict:
+        chat = dict(inputs.get("_chat") or {})
+        owner = self.s.owner_key
+        chat["self"] = bool(owner) and owner in (chat.get("key"), chat.get("alt_key"))
+        return chat
+
+    def _record(self, inputs: dict, origin: dict) -> dict | None:
+        """The open request this turn answers: only in his own chat, and only when the model
+        says this turn is that answer."""
+        if inputs.get("open_request") and origin.get("self"):
+            return self.payments.asking()
+        return None
+
+    async def _ask(self, inputs: dict, origin: dict, record: dict | None, question: str, *,
+                   amount: int | None, key: str | None, payee: str | None, why: str | None) -> ActionResult:
+        await self.desk.learn_lids()
+        rec = await self.payments.ask(
+            origin=(record or {}).get("origin") or origin, question=question, amount=amount,
+            pix_key=key, payee=payee, why=why, excerpt=inputs.get("_said"),
+            loop_id=inputs.get("_loop_id"), lang=inputs.get("_lang"), record=record)
+        sent = await self.desk.ask_owner(rec)
+        return _ok("Asked him in his chat with himself; waiting for his answer there."
+                   if sent else "Could not reach his chat with himself to ask.",
+                   pay_id=rec["pay_id"], asked=True)
+
+    def _code_question(self, which: str, lang: str | None, *, key: str = "",
+                       amount: int | None = None) -> str:
+        lg = _lang(lang)
+        of = _Q["of"][lg].format(amount=bank.fmt_brl(amount)) if amount is not None else ""
+        return _Q[which][lg].format(key=key, of=of)
+
+    # --- send ----------------------------------------------------------------------------------
+    async def _send(self, inputs: dict) -> ActionResult:
+        p, desk = self.payments, self.desk
+        origin = self._origin(inputs)
+        record = self._record(inputs, origin)
+        if record is not None:
+            origin = record.get("origin") or origin
+        lang = inputs.get("_lang") or (record or {}).get("lang")
+        payee = (inputs.get("payee") or "").strip() or (record or {}).get("payee")
+        why = (inputs.get("why") or "").strip() or None
+        raw_key = (inputs.get("pix_key") or "").strip() or (record or {}).get("pix_key") or ""
+        amount = bank.parse_amount(inputs.get("amount"))
+        if amount is None and record is not None:
+            amount = record.get("amount")
+
+        async def ask(which: str, key: str | None = raw_key or None) -> ActionResult:
+            return await self._ask(
+                inputs, origin, record,
+                self._code_question(which, lang, key=key or "", amount=amount),
+                amount=amount, key=key, payee=payee, why=why)
+
+        kind = bank.key_kind(raw_key)
+        if not raw_key:
+            return await ask("no_key")
+        if kind is None:
+            return await ask("bad_key")
+        key = bank.clean_key(raw_key)
+        if kind == "copy_paste":
+            amount = bank.emv_amount(key) or amount  # what the code carries is what will be paid
+        elif amount is None:
+            return await ask("no_amount", key)
+
+        said = "\n".join(t for t in (inputs.get("_said"), (record or {}).get("excerpt")) if t)
+        known = [k["pix_key"] for k in p.known_keys(origin.get("key"), origin.get("alt_key"))]
+        grounded = (bank.key_in_text(key, said)
+                    or any(bank.same_key(key, k) for k in known)
+                    # The key her own question showed him, on the turn he answers it.
+                    or (record is not None and bank.same_key(key, record.get("pix_key")) is True))
+        if not grounded:
+            return await ask("confirm_key", key)
+
+        if p.recent_twin(origin, key, amount) is not None:
+            return _ok("The bank was already asked for this a moment ago; nothing more was sent.")
+
+        text = bank.request_text(key, amount)
+        sent_id = await desk.send_to_bank(text)
+        if sent_id is None:
+            if record is not None:
+                await p.close(record["pay_id"], "failed", reason="bank_unreachable")
+            await desk.say({"origin": origin, "amount": amount, "lang": lang}, "bank_failed")
+            return _ok("The bank's chat could not be reached; he was told, nothing was done.")
+        rec = await p.request(origin=origin, amount=amount, pix_key=key, payee=payee, why=why,
+                              loop_id=inputs.get("_loop_id"), lang=lang,
+                              bank_msg_id=sent_id or None, text=text, record=record)
+        return _ok(f"Asked the bank for a pix of {bank.fmt_brl(amount)}. He confirms it in the "
+                   f"bank's chat; the receipt is forwarded when it comes.",
+                   pay_id=rec["pay_id"], requested=True)
+
+    # --- ask -----------------------------------------------------------------------------------
+    async def _ask_verb(self, inputs: dict) -> ActionResult:
+        origin = self._origin(inputs)
+        record = self._record(inputs, origin)
+        question = " ".join((inputs.get("question") or "").split()) \
+            or self._code_question("what", inputs.get("_lang"))
+        amount = bank.parse_amount(inputs.get("amount"))
+        if amount is None and record is not None:
+            amount = record.get("amount")
+        key = (inputs.get("pix_key") or "").strip() or (record or {}).get("pix_key")
+        payee = (inputs.get("payee") or "").strip() or (record or {}).get("payee")
+        return await self._ask(inputs, origin, record, question[:600], amount=amount, key=key,
+                               payee=payee, why=(inputs.get("why") or "").strip() or None)
+
+    # --- drop ----------------------------------------------------------------------------------
+    async def _drop(self, inputs: dict) -> ActionResult:
+        origin = self._origin(inputs)
+        record = self._record(inputs, origin)
+        if record is None:
+            return _ok("There was no open payment request to drop.")
+        await self.payments.close(record["pay_id"], "dropped",
+                                  reason=(inputs.get("reason") or "owner")[:200])
+        return _ok("The payment request was dropped.", dropped=True)

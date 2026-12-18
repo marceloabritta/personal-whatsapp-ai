@@ -556,7 +556,12 @@ def test_sent_files() -> None:
     check("and not when it is off",
           "[sent a file: PDF]" not in Judge(Settings(**base, HISTORY_ENABLED=False))._system)
     check("the rubric changed, so its version did",
-          Settings.model_fields["review_judge_version"].default == "v10")
+          Settings.model_fields["review_judge_version"].default == "v11")
+    paying = dict(PAY_ENABLED=True, PAY_BANK_JID="5511900000777@s.whatsapp.net",
+                  OWNER_JID="5511900000001@s.whatsapp.net")
+    check("the judge is told her silence on a payment is the design, when payments are on",
+          "pay.send" in Judge(Settings(**base, **paying))._system)
+    check("and not when they are off", "pay.send" not in Judge(Settings(**base))._system)
 
 
 def test_judge_key() -> None:

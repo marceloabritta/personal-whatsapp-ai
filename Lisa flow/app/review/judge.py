@@ -30,6 +30,7 @@ class Judge:
             contacts_skill=bool(getattr(settings, "contacts_crud_on", False)),
             busy_check=bool(getattr(settings, "busy_check_enabled", False)),
             history=bool(getattr(settings, "history_enabled", False)),
+            pay=bool(getattr(settings, "pay_on", False)),
         )
 
     def _client_or_make(self):
