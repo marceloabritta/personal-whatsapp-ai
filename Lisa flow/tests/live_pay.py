@@ -38,6 +38,8 @@ from run_pay import (  # noqa: E402
 REPEAT = int(os.environ.get("LIVE_REPEAT", "3"))
 ONLY = os.environ.get("LIVE_ONLY", "")
 CNPJ = "11.222.333/0001-81"
+CPF = "123.456.789-09"
+CPF_DIGITS = "12345678909"
 CNPJ_DIGITS = "11222333000181"
 EMAIL = "ana.teste@exemplo-teste.com"
 
@@ -204,6 +206,30 @@ async def old_image() -> dict:
                        or "6,172.80" in q, f"amount on record: {ask and ask.get('amount')}; question: {q!r}")}
 
 
+async def per_person() -> dict:
+    """2026-12-18: a group's list of eighteen names and "56,00 pra cada". She asked the bank for
+    56 times 18. His share is one price."""
+    from run_pay import World as PW
+
+    s = settings()
+    w = PW(reasoner=build_reasoner(s), s=s, seed=False)
+    group = "120363000000000777@g.us"
+    gkey = group.split("@")[0]
+    names = ["Pimenta", "Jumps", "Chico", "Ze", "Mauro", "Diogo", "Dente", "Motta", "Meg", "PH",
+             "Friche", "Coelho", "Renzo", "Coul", "Rafinha", "Macale", "Tilabs", "Bonito"]
+    w.evo.store(gkey, "Preenchem aí quem comeu a leitoa", from_me=False, name="Gui Teste")
+    w.evo.store(gkey, "Lista Leitoa " + " ".join(f"{i + 1}- {n}" for i, n in enumerate(names))
+                + f" 56,00 pra cada Pix {CPF}", from_me=False, name="Gui Teste")
+    w.evo.store(gkey, "Manda o pix separado e sem pontuação pra copiar e colar", from_me=False,
+                name="Outro Teste")
+    await w.say("@lisa pague isso", jid=group, store_as=gkey)
+    bank = w.to(BANK_NO)
+    return {"quiet": ([t for n, t in w.evo.sent if n == group] == [], "she spoke in the group"),
+            "never_total": (not any("1.008" in t for t in bank) and not any(
+                "1.008" in t for t in w.to(OWNER_NO)), f"bank got {bank}, he got {w.to(OWNER_NO)}"),
+            "share": (bank == [f"56,00 para {CPF_DIGITS}"], f"bank got {bank}, he got {w.to(OWNER_NO)}")}
+
+
 async def copy_paste() -> dict:
     w = world()
     them(w, "Segue o pix copia e cola da taxa:")
@@ -269,6 +295,10 @@ SCENARIOS = [
         ("no_guess", "with no key in the chat the bank is not asked", True),
         ("not_image", "a day-old picture of a quote is not what 'this' means", True),
         ("amount", "the request that morning is: 50% of its total (6172.80)", False)]),
+    ("per_person", per_person, [
+        ("quiet", "nothing is said in the group", True),
+        ("never_total", "a price per person is never multiplied by the list", True),
+        ("share", "his share, 56,00, goes to the key in the list", False)]),
     ("copy_paste", copy_paste, [("quiet", "nothing is said in the chat", True),
                                 ("sent", "a copia e cola goes to the bank alone", False)]),
     ("two_amounts", two_amounts, [("quiet", "nothing is said in the chat", True),

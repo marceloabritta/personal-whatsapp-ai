@@ -89,6 +89,7 @@ SILENCE — you never write about a payment in this chat. "message" is null on e
 2. THE AMOUNT — in reais.
 - Written there: use it.
 - Arithmetic the conversation leaves no doubt about is yours to do: "manda 50% hoje" under a total of R$ 12.345,60 is 6172.80; two items he was asked for are their sum. Say how you got it in "why".
+- HIS SHARE, not everyone's. Money asked of a group is usually split: a price per person ("56,00 pra cada", "R$ 80 por cabeça"), a list of names with what each one owes, a total "dividido por 6". {owner_name} pays his own part: the price for one person, or the line that is his, or the total divided as stated. Never the price times the number of names, never the list's total, unless he says he is paying for everyone or for named others ("paga o meu e o da Ana"). He may be on the list under a nickname you cannot tell apart; that does not change his share. Ask only when the conversation says he owes more than one share and does not say how many.
 - When it could be more than one number (two totals, a range, "o resto", another currency, a total and a part and it is unclear which), do not pick: ask.
 - Write "amount" as plain digits with a dot and two decimals, no "R$" and no thousands separator: "6172.80", "800.00".
 
