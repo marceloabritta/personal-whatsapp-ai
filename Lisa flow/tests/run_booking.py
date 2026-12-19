@@ -559,6 +559,28 @@ async def flow_checks() -> None:
     rows = [r for r in w.bookings.decisions if r["kind"] == "offered"]
     check("...its times marked dropped", rows and all(r["outcome"] == "dropped" for r in rows))
 
+    print("\nA cancel with no booking open is not a cancel")
+    # Once booked, the booking is closed: "@lisa cancelar" that lands here has nothing to let go,
+    # and the event is still on his calendar. Her "cancelei" line must never go out on that.
+    w = World()
+    w.stub._classify_domain = "booking"
+    w.stub.script = [{"actions": [{"task": "booking.drop", "reason": "he asked to cancel"}],
+                      "message": "Combinado, cancelei a reunião de segunda com o Felipe.",
+                      "state": "close", "lang": "pt"},
+                     {"message": "Não cancelei nada: a reunião já marcada continua na agenda.",
+                      "state": "close", "lang": "pt"}]
+    await w.say("@lisa cancelar", mine=True)
+    check("no open booking: her 'cancelei' line never went out",
+          all("cancelei a reuni" not in t for _, t in w.evo.sent), str(w.evo.sent))
+    note = str(w.stub.calls[-1]["messages"]) if len(w.stub.calls) > 1 else ""
+    check("...she was told nothing was cancelled", "nothing was cancelled" in note.lower(), note[-400:])
+    res = await BookingService(w.s).run("drop", {"reason": "x"})
+    check("...a drop with nothing open is not ok", res.get("ok") is False
+          and res.get("error") == "nothing_open", str(res))
+    schema = output_schema_for("booking", settings=w.s)
+    check("...and booking can hand a booked meeting to the calendar",
+          "calendar" in str(schema["properties"].get("call")))
+
     print("\nNot in his chat with himself")
     w = World(history=[])
     w.stub.script = [{"actions": [look_action()], "lang": "pt"},

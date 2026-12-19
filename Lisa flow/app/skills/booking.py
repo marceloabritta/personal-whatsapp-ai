@@ -157,6 +157,7 @@ The system books it and confirms in the chat. When "ask_owner" is true, or the t
 THEY PROPOSE ANOTHER TIME — when your look covers that day, judge it as you would your own choice: good → book it ("ask_owner" false); not good → say kindly it does not work for him (never why) and offer close alternatives with `booking.offer`. Not covered → look first.
 NONE OF THEM WORKS — they turn the times down with nothing else: look again if needed and offer a new round with `booking.offer`.
 IT IS OFF — {owner_name} calls it off ("deixa", "esquece", "eu marco com ele") or the person declines the meeting → emit `booking.drop` with a short "reason", and in "message" one short line, or null.
+ALREADY BOOKED — no booking is open here and {owner_name} asks to cancel or move a meeting that is already booked → do not emit `booking.drop` (it lets go only of a booking still being arranged); hand it to the calendar skill with "call", which shows him a card before it changes anything.
 NOT FREE ANY MORE — a result saying a time is no longer free: tell them that time is no longer available, nothing more, and offer the nearest good alternatives with `booking.offer`.
 A "not proposed" note before his card means he is not free then: say only that he has another commitment then, and offer other times.
 
@@ -582,7 +583,7 @@ BOOKING = Skill(
     matcher=booking_matcher,
     resolve_gate=booking_resolve_gate,
     context_provider=booking_context,
-    calls={"contacts"},
+    calls={"contacts", "calendar"},
     recheck=booking_recheck,
     enabled_by="booking_enabled",
     # Only his own message brings a turn here; once here, the other person's answers stay here

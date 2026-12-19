@@ -254,7 +254,12 @@ class BookingService:
     # --- drop ------------------------------------------------------------------------------
     async def _drop(self, inputs: dict) -> ActionResult:
         if self.bookings is None or not inputs.get("_thread_id"):
-            return {"ok": True, "summary": "No booking was open here.", "data": {}}
+            # Nothing being arranged here: a meeting already booked is not let go by this. Saying it
+            # was is how "cancelei a reunião" went out with the event still on his calendar.
+            return {"ok": False, "error": "nothing_open",
+                    "summary": ("Nothing was cancelled: no booking is being arranged here. A meeting "
+                                "already booked is still on his calendar; to cancel or move it, hand "
+                                "it to the calendar skill (call), which shows him a card first.")}
         await self.bookings.close(inputs["_thread_id"], "dropped",
                                   reason=(inputs.get("reason") or "")[:200] or None,
                                   by=inputs.get("_by") or "owner")
