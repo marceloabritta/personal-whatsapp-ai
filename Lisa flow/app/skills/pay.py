@@ -96,7 +96,7 @@ SILENCE — you never write about a payment in this chat. "message" is null on e
 3. THE PIX KEY — a CPF, a CNPJ, a phone number, an email, a random key (like 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed), or a "copia e cola" code (a long string that starts with 000201).
 - It must be WRITTEN in this conversation, and it must be plain that it is the key for this payment (the person asking gave it, or said "meu pix é..."). Copy it character for character.
 - Or it is listed after these instructions: the key saved on this person's contact card, when the payment is to this person; or a key paid before from this chat, when this payment is plainly to that same payee. With such a key you do not ask for one.
-- Or it is this person's own phone number: in a one-to-one chat the lines after these instructions give the number of the chat, which is written nowhere in the conversation. It is the key ONLY when {owner_name} or that person says their pix is their phone ("o pix dele é esse número", "meu pix é meu celular", "pix is her number"). Then use it exactly as listed and do not ask for it. When nobody says so, it is not a key: a number being known does not make it one.
+- Or it is the person's own phone number, which is written nowhere in the conversation. The lines after these instructions give the numbers you can know: the number of the chat, in a one-to-one; and the number of anyone {owner_name} named in his message whom this chat or his contacts can place. A number is the key ONLY when {owner_name} or that person says their pix is their phone ("o pix dele é esse número", "meu pix é meu celular", "pix is her number"). Then use it exactly as listed and do not ask for it. When nobody says so, it is not a key: a number being known does not make it one. When the lines give no number for that person, or more than one, or say the name fits several people, ask: say what you found, so his answer is one word.
 - A key written in this conversation for this payment wins over a saved one: they may have told him a new one.
 - A key the conversation gives for the person of this chat is saved on their contact card by the system, the first time; {owner_name} changes a saved one by asking you for it. Put the key in "pix_key" whenever you have it, in `pay.ask` too.
 - A bank account (agência e conta) with no key, a boleto line, a key you only see in a picture and cannot read with certainty, a key from memory: none of these is a key. Ask.
@@ -148,6 +148,75 @@ def _is_self(state: dict, settings) -> bool:
         bool(owner) and owner in (state.get("chat_key"), state.get("alt_key")))
 
 
+# --- whose number she can know -------------------------------------------------------------
+
+def named_people(text: str, directory, *, phone: str | None = None, people: list | None = None,
+                 skip: str | None = None) -> tuple:
+    """(found, unsure) for the people `text` names.
+
+    found   [{"name", "where", "keys"}]: someone the room or his contacts can place, with their
+            phone number(s) as pix keys. `where` is "chat" (writes in this chat) or "contacts".
+    unsure  names that fit more than one person: hers to ask about, never to pick from.
+
+    "O pix do Caio é o celular dele", said in a group or in his own chat, points at a number that
+    is in no message. The room is asked first, as everywhere else a name is read: someone who
+    writes in this chat under that name, then the address book. `people` is the room
+    ([{"phone", "name"}]); `skip` is a key already shown (the one-to-one chat's own number)."""
+    words = set(_normalize(text or "").split())
+    room = [p for p in (people or []) if (p or {}).get("phone")]
+    here = ({bank.phone_key(p["phone"]) for p in room} | {bank.phone_key(phone)}) - {None}
+    found: list = []
+    unsure: list = []
+    taken: set = {skip} if skip else set()
+
+    def add(name, where, keys) -> None:
+        keys = [k for k in dict.fromkeys(keys) if k and k not in taken]
+        if name and keys:
+            taken.update(keys)
+            found.append({"name": name, "where": where, "keys": keys})
+
+    if directory is not None:
+        for card, why in directory.mentions(text or "", phone=phone,
+                                            phones=[p["phone"] for p in room]):
+            if why == "name?":
+                unsure.append(card.get("name") or "")
+            elif why in ("name", "phone+name"):
+                keys = [bank.phone_key(n) for n in card.get("phones") or []]
+                mine = [k for k in keys if k in here]  # the number they write from, when here
+                add(card.get("name"), "chat" if mine else "contacts", mine or keys)
+
+    # People of the room with no card: the name they write under on WhatsApp is all there is.
+    by_first: dict = {}
+    for p in room:
+        first = bank.first_name(p.get("name"))
+        if len(first) >= 3 and first in words:
+            by_first.setdefault(first, []).append(p)
+    for first, same in by_first.items():
+        keys = [bank.phone_key(p["phone"]) for p in same]
+        if any(k in taken for k in keys):
+            continue  # a card already answered for this person
+        if len(same) == 1:
+            add(same[0].get("name"), "chat", keys)
+        else:
+            unsure.extend(p.get("name") or "" for p in same)
+    return found, [n for n in dict.fromkeys(unsure) if n]
+
+
+def _people_lines(found: list, unsure: list, owner: str) -> list:
+    lines: list = []
+    if found:
+        lines.append(f"Phone numbers of people {owner} named (a pix key only when the conversation "
+                     f"says that person's pix is their phone number):")
+        for f in found:
+            where = "writes in this chat" if f["where"] == "chat" else f"in {owner}'s contacts"
+            more = "" if len(f["keys"]) == 1 else " (more than one number: ask which)"
+            lines.append(f"- {f['name']} ({where}): {' or '.join(f['keys'])}{more}")
+    if unsure:
+        lines.append("A name he used fits more than one person, so their numbers are not "
+                     "listed: " + ", ".join(unsure) + ". Ask which one he means.")
+    return lines
+
+
 # --- the per-turn prompt block ------------------------------------------------------------
 
 def _day(ts, zone) -> str:
@@ -176,10 +245,17 @@ def pay_context(state: dict, ctx: dict):
             lines.append(f"{who or 'This person'}'s phone number (the number of this chat): "
                          f"{number}. A pix key only when the conversation says their pix is "
                          f"their phone number.")
+    directory = ctx.get("directory")
+    chat_number = None if here_self or state.get("chat_kind") == "group" \
+        else bank.phone_key(state.get("phone"))
+    tag = getattr(settings, "mary_trigger_tag", "") or ""
+    said = state.get("text") or ""
+    lines += _people_lines(*named_people(
+        said.replace(tag, " ") if tag else said, directory, phone=None if here_self else state.get("phone"),
+        people=state.get("participants"), skip=chat_number), owner)
     if payments is None:
         return "\n\n" + "\n".join(lines)
 
-    directory = ctx.get("directory")
     carded = None
     if directory is not None and not here_self and state.get("chat_kind") != "group":
         card = directory.chat_partner(state.get("phone")) if state.get("phone") else None
@@ -234,6 +310,14 @@ def pay_context(state: dict, ctx: dict):
             lines.append(f"{o.get('name') or 'That person'}'s phone number (the number of that "
                          f"chat): {number}. A pix key only when {owner} or they say their pix is "
                          f"their phone number.")
+        # The person that request is for, placed by that chat's room or his contacts: his
+        # answer here ("é o celular dele") rarely repeats the name.
+        already = {k for ln in lines for k in re.findall(r"\b\d{11}\b", ln)}
+        found, unsure = named_people(
+            " ".join(t for t in (ask.get("payee"), ask.get("question")) if t), directory,
+            phone=None if o.get("self") or o.get("kind") == "group" else o.get("phone"),
+            people=o.get("people"), skip=number)
+        lines += _people_lines([f for f in found if not set(f["keys"]) & already], unsure, owner)
         if not o.get("self"):
             lines.append(f"The \"note\" of this payment is read in that chat: write it in "
                          f"\"{ask.get('origin_lang') or ask.get('lang') or 'pt'}\".")
@@ -286,7 +370,11 @@ def pay_resolve_gate(verb: str, inputs: dict, state: dict):
     chat = {"jid": state.get("remote_jid"), "alt_jid": state.get("alt_jid"),
             "key": state.get("chat_key"), "alt_key": state.get("alt_key"),
             "kind": state.get("chat_kind"), "phone": state.get("phone"),
-            "name": None if state.get("chat_kind") == "group" else state.get("partner_name")}
+            "name": None if state.get("chat_kind") == "group" else state.get("partner_name"),
+            # Who writes in a group, by number: a name he uses there can be one of them.
+            "people": [{"name": p.get("name"), "phone": p["phone"]}
+                       for p in (state.get("participants") or []) if (p or {}).get("phone")][:40]
+            if state.get("chat_kind") == "group" else []}
     return {**inputs, "_chat": chat,
             "_owner": bool(state.get("from_me") or state.get("owner_replies")),
             "_said": said_text(state), "_loop_id": state.get("loop_id"),

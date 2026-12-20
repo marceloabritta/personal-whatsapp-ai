@@ -428,6 +428,19 @@ class Directory:
         found = self._number_cache[phone] = list(seen.values())
         return found
 
+    def phone_owner(self, phone: str, name: Optional[str]) -> Optional[dict]:
+        """The card with this number written on it that answers to `name`, or None.
+
+        For a number someone was named for ("o pix do Caio é o celular dele"): the number must be
+        on the card itself (`by_phone`, no links), and the first word of `name` must be a name
+        that card answers to: a shared surname is not the same person. A number on two such
+        cards names neither."""
+        if not self._ready or not phone:
+            return None
+        want = _name_tokens(name or "")[:1]
+        mine = [c for c in self.by_phone(phone) if want and want[0] in _alias_tokens(c)]
+        return mine[0] if len(mine) == 1 else None
+
     def get(self, resource_name: str) -> Optional[dict]:
         return self._contacts.get(resource_name)
 

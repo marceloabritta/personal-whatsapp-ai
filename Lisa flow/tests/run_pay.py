@@ -939,10 +939,123 @@ async def chat_phone_checks() -> None:
           w.to(BANK_NO) == [f"10,00 para {key}"], f"bank {w.to(BANK_NO)}, he {w.to(OWNER_NO)}")
 
 
+CAIO_NO, DUDA_NO, GROUP = "5512900000700", "5512900000800", "120363000000000002@g.us"
+CAIO_KEY, DUDA_KEY = "12900000700", "12900000800"
+
+
+def book(w: World, cards: list) -> None:
+    """An address book of made-up cards, wired where production wires it."""
+    from app.directory import Directory
+
+    d = Directory(w.s)
+    d.load([{"resource_name": f"people/{i}", "emails": [], "nicknames": [], "pix": [],
+             "source": "google", **c} for i, c in enumerate(cards)])
+    w.desk.directory = w.deps.tools["pay"].directory = w.deps.directory = d
+    w.graph = build_graph(w.deps, MemorySaver())
+
+
+def group_line(w: World, number: str, name: str, text: str) -> None:
+    w.evo.n += 1
+    w.evo.chats.setdefault(GROUP.split("@")[0], []).append(
+        {"id": f"g{w.evo.n}", "from_me": False, "text": text, "push_name": name,
+         "participant": f"{number}@s.whatsapp.net", "ts": int(time.time()) - 600 + w.evo.n})
+
+
+async def contact_phone_checks() -> None:
+    """"O pix do Caio é o celular dele", where no chat number answers it: his own chat and a
+    group. The number comes off the contact card, or off the group the person writes in."""
+    caio = {"name": "Caio Teste", "phones": ["+55 12 90000-0700"]}
+    ask_caio = "@lisa manda um pix de 10 pro Caio, o pix dele é o celular"
+
+    print("\nA named person's number, from his contacts")
+    w = World(seed=False)
+    book(w, [caio])
+    w.stub.script = [w.send(amount="10.00", key=CAIO_KEY, payee="Caio")]
+    await w.say(ask_caio, jid=OWNER_JID)
+    seen = w.stub.calls[-1]["system"]
+    check("in his own chat she is shown the number on the card",
+          f"- Caio Teste (in Marcelo's contacts): {CAIO_KEY}" in seen, seen[-500:])
+    check("...and the bank is asked with it", w.to(BANK_NO) == [f"10,00 para {CAIO_KEY}"],
+          f"bank {w.to(BANK_NO)}, he {w.to(OWNER_NO)}")
+
+    w = World(seed=False)
+    book(w, [caio])
+    w.stub.script = [w.send(amount="10.00", key=CAIO_KEY, payee="Pedro Teste")]
+    await w.say("@lisa manda um pix de 10 pro Pedro, o pix dele é o celular", jid=OWNER_JID)
+    check("a card's number for somebody of another name is checked with him",
+          w.to(BANK_NO) == [] and w.payments.asking() is not None, str(w.to(BANK_NO)))
+
+    w = World(seed=False)
+    book(w, [caio])
+    w.stub.script = [w.send(amount="10.00", key="12900000701", payee="Caio")]
+    await w.say(ask_caio, jid=OWNER_JID)
+    check("a number that is on no card of that name is checked with him",
+          w.to(BANK_NO) == [] and w.payments.asking() is not None, str(w.to(BANK_NO)))
+
+    w = World(seed=False)
+    book(w, [{"name": "Bia Um", "phones": ["+55 12 90000-0901"]},
+             {"name": "Bia Dois", "phones": ["+55 12 90000-0902"]}])
+    w.stub.script = [w.ask("Qual Bia?", amount="10.00")]
+    await w.say("@lisa manda um pix de 10 pra Bia, o pix dela é o celular", jid=OWNER_JID)
+    seen = w.stub.calls[-1]["system"]
+    check("a name that fits two cards is a question, with no number shown",
+          "fits more than one person" in seen and "Bia Um" in seen and "129000009" not in seen,
+          seen[-500:])
+
+    w = World(seed=False)
+    book(w, [{"name": "Caio Teste", "phones": ["+55 12 90000-0700", "+55 12 90000-0710"]}])
+    w.stub.script = [w.ask("Qual número?", amount="10.00")]
+    await w.say(ask_caio, jid=OWNER_JID)
+    check("a card with two numbers says so", "(more than one number: ask which)"
+          in w.stub.calls[-1]["system"])
+
+    w = World(seed=False)
+    book(w, [caio])
+    w.stub.script = [w.send(amount="10.00", key=EMAIL_KEY)]
+    w.evo.store(ANA_NO, f"Meu pix é {EMAIL_KEY}", from_me=False, name="Ana Teste")
+    await w.say("@lisa pay this")
+    check("a turn that names nobody lists nobody",
+          "Phone numbers of people" not in w.stub.calls[-1]["system"])
+
+    print("\nA named person's number, from the group they write in")
+    gkey = GROUP.split("@")[0]
+    w = World(seed=False)
+    group_line(w, DUDA_NO, "Duda Teste", "bora")
+    group_line(w, CAIO_NO, "Caio Teste", "fechou")
+    w.stub.script = [w.send(amount="25.00", key=DUDA_KEY, payee="Duda")]
+    await w.say("@lisa manda um pix de 25 pra Duda, o pix dela é o celular", jid=GROUP, store_as=gkey)
+    seen = w.stub.calls[-1]["system"]
+    check("she is shown the number of the one he named, and only theirs",
+          f"- Duda Teste (writes in this chat): {DUDA_KEY}" in seen and CAIO_KEY not in seen, seen[-500:])
+    check("...and the bank is asked with it, with no address book at all",
+          w.to(BANK_NO) == [f"25,00 para {DUDA_KEY}"], f"bank {w.to(BANK_NO)}, he {w.to(OWNER_NO)}")
+    check("...in silence in the group", [t for n, t in w.evo.sent if n == GROUP] == [])
+
+    w = World(seed=False)
+    group_line(w, DUDA_NO, "Duda Teste", "bora")
+    group_line(w, CAIO_NO, "Caio Teste", "fechou")
+    w.stub.script = [w.send(amount="25.00", key=CAIO_KEY, payee="Duda")]
+    await w.say("@lisa manda um pix de 25 pra Duda, o pix dela é o celular", jid=GROUP, store_as=gkey)
+    check("another member's number is not hers", w.to(BANK_NO) == [], str(w.to(BANK_NO)))
+
+    w = World(seed=False)
+    group_line(w, DUDA_NO, "Duda Teste", "bora")
+    w.stub.script = [w.ask("Qual a chave da Duda?", amount="25.00"),
+                     w.send(amount="25.00", key=DUDA_KEY, payee="Duda", open_request=True)]
+    await w.say("@lisa manda um pix de 25 pra Duda", jid=GROUP, store_as=gkey)
+    await w.say("é o celular dela", jid=OWNER_JID)
+    seen = w.stub.calls[-1]["system"]
+    check("answering in his own chat, she is shown the number from that group",
+          f"- Duda Teste (writes in this chat): {DUDA_KEY}" in seen, seen[-700:])
+    check("...and it is good for the bank", w.to(BANK_NO) == [f"25,00 para {DUDA_KEY}"],
+          f"bank {w.to(BANK_NO)}, he {w.to(OWNER_NO)}")
+
+
 def main() -> int:
     unit_checks()
     asyncio.run(graph_checks())
     asyncio.run(chat_phone_checks())
+    asyncio.run(contact_phone_checks())
     print(f"\n{_checks['pass']} passed, {_checks['fail']} failed")
     return 1 if _checks["fail"] else 0
 

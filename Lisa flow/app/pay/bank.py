@@ -56,6 +56,11 @@ def first_name(name: str | None) -> str:
     return words[0] if words else ""
 
 
+def name_words(name: str | None) -> set:
+    """The words of a name worth matching on, folded: "Caio Teste Jr." -> {"caio", "teste"}."""
+    return {w for w in re.findall(r"[a-z0-9]+", _fold(name)) if len(w) >= 3}
+
+
 # --- amounts ------------------------------------------------------------------------------
 
 def parse_amount(raw) -> int | None:
