@@ -13,6 +13,10 @@ Google or transcription keys.
     python -m app.mcp --check    print `status` and exit: a deploy's smoke test
     python -m app.mcp --fake     the stdio server over invented data (tests, trying it out)
 
+A session that makes no tool call for MCP_IDLE_EXIT_MINUTES (180; 0 = never) is closed: the Claude
+app keeps a session's process for days after its last message, and this box has no memory for
+dozens of them. The session gets its tools back with /mcp. See `IdleExit`.
+
 Eight tools read (reader.py); `send_message` sends one text, picture or file from his account
 (sender.py; a file comes from a link the server downloads, a message of his WhatsApp or text), behind
 MCP_SEND_ENABLED, Claude Code's `ask` permission rule and a record of every attempt. Each send is
@@ -23,6 +27,7 @@ import asyncio
 import logging
 import os
 import sys
+import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, Optional
@@ -168,6 +173,76 @@ ChatKey = Annotated[str, Field(
     description="The chat's key (…@s.whatsapp.net, …@g.us or …@lid), or a phone number.")]
 
 
+def idle_from_env(env: Optional[dict] = None) -> tuple[float, tuple[str, ...]]:
+    """(seconds without a tool call before a session's process exits, client names never closed).
+    MCP_IDLE_EXIT_MINUTES: 180 unless set; 0 or less turns it off. MCP_IDLE_KEEP_CLIENTS: names as
+    the MCP handshake gives them, comma separated, for an app that cannot reconnect without being
+    restarted; unless set, "claude-ai" (the desktop chat app, which holds one process in all)."""
+    env = os.environ if env is None else env
+    try:
+        minutes = float(env.get("MCP_IDLE_EXIT_MINUTES") or 180)
+    except ValueError:
+        minutes = 180.0
+    names = env.get("MCP_IDLE_KEEP_CLIENTS")
+    keep = tuple(n.strip().lower() for n in ("claude-ai" if names is None else names).split(",")
+                 if n.strip())
+    return max(0.0, minutes * 60.0), keep
+
+
+def _exit_now() -> None:
+    """End the process at once. stdin is read in a thread that never returns while the client
+    holds the pipe open, so a normal return from the event loop would hang here."""
+    try:
+        sys.stderr.flush()
+    finally:
+        os._exit(0)
+
+
+class IdleExit:
+    """Closes a session nobody is using. Only tool calls count as use (a client's pings and tool
+    listings do not), a call in flight is never cut, and a client named in `keep` stays."""
+
+    def __init__(self, seconds: float, *, keep: tuple[str, ...] = (), clock=time.monotonic,
+                 on_exit=_exit_now):
+        self.seconds, self.keep, self.clock, self.on_exit = seconds, keep, clock, on_exit
+        self.last = clock()
+        self.busy = 0
+        self.client: Optional[str] = None  # "claude-code 2.1.332", once the client has shown up
+
+    def saw(self, client: Optional[str]) -> None:
+        if client:
+            self.client = client
+
+    def __enter__(self) -> "IdleExit":
+        self.busy += 1
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.busy -= 1
+        self.last = self.clock()
+
+    def due(self) -> bool:
+        if self.seconds <= 0 or self.busy:
+            return False
+        if self.client and self.client.split(" ")[0].lower() in self.keep:
+            return False
+        return self.clock() - self.last >= self.seconds
+
+    async def watch(self, closers: list) -> None:
+        if self.seconds <= 0:
+            return
+        while not self.due():
+            await asyncio.sleep(min(60.0, max(0.05, self.seconds / 4)))
+        print(f"whatsapp: no tool call for {self.seconds / 60:g} min, closing this session's "
+              "server to free memory. Reconnect with /mcp.", file=sys.stderr)
+        for c in closers:
+            try:
+                await c.aclose()
+            except Exception:
+                pass
+        self.on_exit()
+
+
 def _client_of(ctx: Any) -> Optional[str]:
     """Which app is asking, as its MCP handshake named it ("claude-code 2.1.332")."""
     try:
@@ -177,9 +252,11 @@ def _client_of(ctx: Any) -> Optional[str]:
         return None
 
 
-def build_server(open_fn, *, owner: str = "Marcelo", tz: str = "America/Sao_Paulo"):
+def build_server(open_fn, *, owner: str = "Marcelo", tz: str = "America/Sao_Paulo",
+                 idle: Optional[IdleExit] = None):
     """The FastMCP server. `open_fn()` returns (reader, sender, closers) or (reader, sender,
-    closers, media) when a session starts; tests pass one over the invented dataset."""
+    closers, media) when a session starts; tests pass one over the invented dataset. `idle` ends
+    the process once the session has gone unused (IdleExit); None never does."""
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
     from mcp.types import ImageContent, TextContent, ToolAnnotations
@@ -194,17 +271,26 @@ def build_server(open_fn, *, owner: str = "Marcelo", tz: str = "America/Sao_Paul
         reader, sender, closers = parts[:3]
         holder["reader"], holder["sender"] = reader, sender
         holder["media"] = parts[3] if len(parts) > 3 else None
+        watcher = asyncio.create_task(idle.watch(closers)) if idle else None
         try:
             yield {}
         finally:
+            if watcher:
+                watcher.cancel()
             for c in closers:
                 try:
                     await c.aclose()
                 except Exception:
                     pass
 
-    server = FastMCP("whatsapp", instructions=instructions(owner, tz), lifespan=lifespan,
-                     log_level="WARNING")
+    class Server(FastMCP):
+        async def list_tools(self):  # every client asks once it has connected: learn who it is
+            if idle:
+                idle.saw(_client_of(self.get_context()))
+            return await super().list_tools()
+
+    server = Server("whatsapp", instructions=instructions(owner, tz), lifespan=lifespan,
+                    log_level="WARNING")
 
     def read_only(title: str) -> dict:
         return {"annotations": ToolAnnotations(title=title, readOnlyHint=True,
@@ -213,10 +299,16 @@ def build_server(open_fn, *, owner: str = "Marcelo", tz: str = "America/Sao_Paul
                 "structured_output": False}
 
     async def run(fn_name: str, *, on: str = "reader", **kw) -> str:
+        if idle:
+            idle.saw(_client_of(server.get_context()))
+            idle.__enter__()
         try:
             return await getattr(holder[on], fn_name)(**kw)
         except ReadError as e:  # a send's refusal is one too: it says why nothing went out
             raise ToolError(str(e)) from None
+        finally:
+            if idle:
+                idle.__exit__()
 
     @server.tool(description=(
         "List the owner's chats, most recently active first: find a person's or group's chat key "
@@ -419,6 +511,11 @@ async def _check(cfg: Config) -> int:
             await c.aclose()
 
 
+def _idle() -> IdleExit:
+    seconds, keep = idle_from_env()
+    return IdleExit(seconds, keep=keep)
+
+
 def main(argv: Optional[list[str]] = None) -> None:
     args = sys.argv[1:] if argv is None else argv
     # stdout is the MCP channel: every log line goes to stderr, quietly.
@@ -427,9 +524,10 @@ def main(argv: Optional[list[str]] = None) -> None:
     if "--fake" in args:  # the invented dataset of history/fake.py: no database, no Evolution
         from .fake import open_fake_media
 
-        build_server(open_fake_media).run("stdio")
+        build_server(open_fake_media, idle=_idle()).run("stdio")
         return
     cfg = Config.from_env()
     if "--check" in args:
         raise SystemExit(asyncio.run(_check(cfg)))
-    build_server(lambda: open_services(cfg), owner=cfg.owner_name, tz=cfg.timezone).run("stdio")
+    build_server(lambda: open_services(cfg), owner=cfg.owner_name, tz=cfg.timezone,
+                 idle=_idle()).run("stdio")
