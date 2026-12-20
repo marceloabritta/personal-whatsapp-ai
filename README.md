@@ -121,6 +121,11 @@ file from a chat (images, PDFs, Word, Excel, PowerPoint, text) while WhatsApp st
 paid ones are capped per day (`MCP_TRANSCRIBE_DAILY_CAP`). It holds no model or Google keys. The code is in `Lisa flow/app/mcp/`; `python -m app.mcp --fake` runs it
 over invented data, and `tests/run_mcp_read.py` and `tests/run_mcp_send.py` check it.
 
+Each Claude session holds its own server process, and the Claude app keeps a session's process for
+days after its last message. So a session that makes no tool call for `MCP_IDLE_EXIT_MINUTES` (180)
+is closed, and gets its tools back with `/mcp`; the desktop chat app is left alone
+(`MCP_IDLE_KEEP_CLIENTS`). `tests/run_mcp_idle.py` checks it.
+
 `send_message` sends one text from the owner's own account. Claude Code asks him before every send
 (an `ask` permission rule on his Mac), and the server refuses an empty or over-long text, or a
 recipient that is neither a chat he has nor a number on WhatsApp. Every attempt is recorded in

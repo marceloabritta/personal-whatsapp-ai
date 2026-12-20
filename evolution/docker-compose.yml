@@ -291,6 +291,11 @@ services:
       ASSEMBLYAI_LANGUAGE: auto
       LOG_SCHEMA: lisa_log
       MCP_TRANSCRIBE_DAILY_CAP: "60"
+      # A session's process exits after this many minutes with no tool call (0 = never): the
+      # Claude app keeps one per open session for days, ~50 MB each, and this box has 1 GB. The
+      # session reconnects with /mcp. MCP_IDLE_KEEP_CLIENTS names clients never closed (default
+      # "claude-ai", the desktop chat app, which needs a restart to reconnect).
+      MCP_IDLE_EXIT_MINUTES: "180"
     networks:
       - evolution-net
 
