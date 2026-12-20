@@ -1,11 +1,16 @@
-"""Sending for the WhatsApp MCP server: one text, from the owner's own account, to one chat.
+"""Sending for the WhatsApp MCP server: one text, picture or file, from the owner's own account,
+to one chat.
 
 A send goes out only after every step below, in this order:
   1. the switch: MCP_SEND_ENABLED is "true";
   2. the recipient: a chat the index holds, a group WhatsApp says he is in, or a phone number
      WhatsApp says is on it; a reply quotes a message of that same chat;
-  3. the text: not empty, at most MAX_CHARS;
-  4. the record: a row in mcp_log.sends, written BEFORE the send ("sending"); no row, no send.
+  3. the text: not empty, at most MAX_CHARS; with a file it is the caption, which may be empty
+     and holds at most MAX_CAPTION;
+  4. the file, when there is one (outfile.py): downloaded from a link, re-downloaded from a
+     message of his WhatsApp, or written from text; at most MAX_FILE_BYTES. It is held in memory
+     only: nothing is written to the droplet's disk, so there is nothing to clean up after;
+  5. the record: a row in mcp_log.sends, written BEFORE the send ("sending"); no row, no send.
 Then Evolution sends it, the dispatcher is handed it (see Handoff), and the row says how it ended.
 
 What stops a send he did not want is Claude Code's `ask` permission rule on this tool, which
@@ -18,6 +23,7 @@ where she waits on his answer answers her, and "fix it" in his chat with himself
 desk. The owner chose that (2026-12-11): a message that comes from here is one he approved."""
 from __future__ import annotations
 
+import base64
 import logging
 import re
 import time
@@ -27,11 +33,14 @@ from ..clients.evolution import send_target
 from ..history.index_text import bare_jid
 from ..history.sql_schema import ident
 from ..history.tools import fmt_ts
+from . import outfile
+from .outfile import FileRefused, Outgoing
 from .reader import ReadError, Reader, _digits, e164_digits
 
 log = logging.getLogger("mary.mcp.send")
 
 MAX_CHARS = 4000
+MAX_CAPTION = 1024
 
 
 class SendRefused(ReadError):
@@ -79,6 +88,10 @@ class SendLog:
                 rule           text,           -- refused: the rule; failed: what failed
                 client         text            -- which app asked (from the MCP handshake)
             );
+            ALTER TABLE {s}.sends ADD COLUMN IF NOT EXISTS file_source text;  -- link | msg id | text
+            ALTER TABLE {s}.sends ADD COLUMN IF NOT EXISTS file_name   text;
+            ALTER TABLE {s}.sends ADD COLUMN IF NOT EXISTS file_type   text;
+            ALTER TABLE {s}.sends ADD COLUMN IF NOT EXISTS file_bytes  integer;
             CREATE TABLE IF NOT EXISTS {s}.transcriptions (
                 id       bigserial PRIMARY KEY,
                 ts       timestamptz NOT NULL DEFAULT now(),
@@ -90,11 +103,14 @@ class SendLog:
         self.ready = True
 
     async def start(self, *, chat: str, target: str, text: str, reply_to: Optional[str],
-                    client: Optional[str]) -> int:
+                    client: Optional[str], file: Optional[dict] = None) -> int:
+        f = file or {}
         rows = await self._exec(
-            f"INSERT INTO {self.schema}.sends (chat, target, text, reply_to, outcome, client) "
-            f"VALUES (%s, %s, %s, %s, 'sending', %s) RETURNING id",
-            (chat, target, text, reply_to, client), fetch=True)
+            f"INSERT INTO {self.schema}.sends (chat, target, text, reply_to, outcome, client, "
+            f"file_source, file_name, file_type, file_bytes) "
+            f"VALUES (%s, %s, %s, %s, 'sending', %s, %s, %s, %s, %s) RETURNING id",
+            (chat, target, text, reply_to, client, f.get("source"), f.get("name"),
+             f.get("type"), f.get("bytes")), fetch=True)
         return int(rows[0][0])
 
     async def finish(self, row_id: int, outcome: str, *, wa_id: Optional[str] = None,
@@ -103,9 +119,10 @@ class SendLog:
                          f"rule = %s WHERE id = %s", (outcome, wa_id or None, rule, row_id))
 
     async def refused(self, *, chat: Optional[str], text: str, rule: str,
-                      client: Optional[str]) -> None:
-        await self._exec(f"INSERT INTO {self.schema}.sends (chat, text, outcome, rule, client) "
-                         f"VALUES (%s, %s, 'refused', %s, %s)", (chat, text or "", rule, client))
+                      client: Optional[str], file_source: Optional[str] = None) -> None:
+        await self._exec(f"INSERT INTO {self.schema}.sends (chat, text, outcome, rule, client, "
+                         f"file_source) VALUES (%s, %s, 'refused', %s, %s, %s)",
+                         (chat, text or "", rule, client, file_source))
 
     async def transcription(self, *, msg_id: str, seconds: int, outcome: str,
                             client: Optional[str]) -> None:
@@ -174,7 +191,11 @@ class Handoff:
 
 class Sender:
     def __init__(self, reader: Reader, *, enabled: bool, log_store: Any, handoff: Any = None,
-                 instance: str = "secretaria", clock=time.time) -> None:
+                 instance: str = "secretaria", clock=time.time, media: Any = None,
+                 fetch_url: Any = None, max_file_bytes: int = outfile.MAX_FILE_BYTES) -> None:
+        self.media = media              # Lisa's media seam: a file of his WhatsApp, by message id
+        self.fetch_url = fetch_url or outfile.fetch_url
+        self.max_file_bytes = max_file_bytes
         self.reader = reader
         self.enabled = enabled
         self.log = log_store
@@ -194,19 +215,28 @@ class Sender:
             today = ""
         lisa = ("Lisa gets each send as his own message" if self.handoff is not None
                 else "Lisa is not told of sends (no DISPATCHER_URL)")
-        return f"on. Every send waits for the owner's yes in Claude Code; {lisa}.{today}"
+        return (f"on: text, and pictures or files from a link, a WhatsApp message or text (up to "
+                f"{outfile.mb(self.max_file_bytes)}). Every send waits for the owner's yes in "
+                f"Claude Code; {lisa}.{today}")
 
     async def _refuse(self, rule: str, message: str, *, chat: Optional[str], text: str,
-                      client: Optional[str]) -> SendRefused:
+                      client: Optional[str], file_source: Optional[str] = None) -> SendRefused:
         if self.log is not None and getattr(self.log, "ready", False):
             try:
-                await self.log.refused(chat=chat, text=text, rule=rule, client=client)
+                await self.log.refused(chat=chat, text=text, rule=rule, client=client,
+                                       **({"file_source": file_source} if file_source else {}))
             except Exception as exc:
                 log.warning("send refusal not recorded: %s", exc)
         return SendRefused(rule, message)
 
     @staticmethod
-    def _check_text(body: str) -> Optional[tuple[str, str]]:
+    def _check_text(body: str, *, caption: bool = False) -> Optional[tuple[str, str]]:
+        if caption:
+            if len(body) > MAX_CAPTION:
+                return "too_long", (f"The caption has {len(body)} characters; at most "
+                                    f"{MAX_CAPTION} go with a file. Send the long text as its own "
+                                    f"message. Nothing was sent.")
+            return None
         if not body:
             return "empty", "The text is empty. Nothing was sent."
         if len(body) > MAX_CHARS:
@@ -253,8 +283,40 @@ class Sender:
                                           f"phone number, or find their key with find_contact. "
                                           f"Nothing was sent.")
 
-    async def send(self, *, chat: str, text: str, reply_to_msg_id: Optional[str] = None,
-                   client: Optional[str] = None) -> str:
+    async def _file(self, *, url: Optional[str], msg_id: Optional[str], text: Optional[str],
+                    name: Optional[str], as_document: bool) -> Outgoing:
+        """The file to send, from the one source given. Raises FileRefused."""
+        cap = self.max_file_bytes
+        if url:
+            got = await self.fetch_url(url, max_bytes=cap)
+        elif msg_id:
+            if self.media is None:
+                raise FileRefused("no_media", "This server cannot re-download files from "
+                                              "WhatsApp. Nothing was sent.")
+            res = await self.media.fetch(msg_id, max_bytes=cap) or {}
+            if not res.get("ok") or not res.get("base64"):
+                err = res.get("error") or "failed"
+                why = {"expired": "WhatsApp no longer serves that file (it keeps files about 17 "
+                                  "days)",
+                       "too_large": f"it is larger than {outfile.mb(cap)}, the most this server "
+                                    f"sends",
+                       "not_media": "that message holds no file"}.get(err, "the download failed")
+                raise FileRefused(f"source_{err}", f"{msg_id}: {why}. Nothing was sent.")
+            got = outfile.Fetched(base64.b64decode(res["base64"]),
+                                  (res.get("mimetype") or "").split(";")[0].strip().lower(),
+                                  outfile.clean_name(res.get("file_name")))
+        else:
+            got = outfile.from_text(text or "", name or "")
+        out = outfile.prepare(got, name=name, as_document=as_document, from_link=bool(url))
+        if len(out.data) > cap:
+            raise FileRefused("too_large", f"The file is {outfile.mb(len(out.data))}; at most "
+                                           f"{outfile.mb(cap)} goes in one send. Nothing was sent.")
+        return out
+
+    async def send(self, *, chat: str, text: str = "", reply_to_msg_id: Optional[str] = None,
+                   client: Optional[str] = None, file_url: Optional[str] = None,
+                   file_msg_id: Optional[str] = None, file_text: Optional[str] = None,
+                   file_name: Optional[str] = None, as_document: bool = False) -> str:
         if not self.enabled:
             raise SendRefused("off", "Sending is switched off on the server (MCP_SEND_ENABLED). "
                                      "Nothing was sent.")
@@ -267,9 +329,24 @@ class Sender:
         except ReadError as e:
             raise await self._refuse("unknown_chat", f"{e} Nothing was sent.", chat=str(chat),
                                      text=body, client=client) from None
-        bad = self._check_text(body)
+        file_url = (file_url or "").strip() or None
+        file_msg_id = (file_msg_id or "").strip()[:100] or None
+        file_text = file_text if (file_text or "").strip() else None
+        sources = [x for x in (file_url, file_msg_id, file_text) if x]
+        source = (file_url[:500] if file_url else file_msg_id if file_msg_id
+                  else "text" if file_text else None)
+        if len(sources) > 1:
+            raise await self._refuse("bad_file", "Give one of file_url, file_msg_id or file_text, "
+                                     "not several: one file goes in a message. Nothing was sent.",
+                                     chat=key, text=body, client=client, file_source=source)
+        if not sources and ((file_name or "").strip() or as_document):
+            raise await self._refuse("bad_file", "file_name and as_document go with a file: give "
+                                     "file_url, file_msg_id or file_text. Nothing was sent.",
+                                     chat=key, text=body, client=client)
+        bad = self._check_text(body, caption=bool(sources))
         if bad:
-            raise await self._refuse(bad[0], bad[1], chat=key, text=body, client=client)
+            raise await self._refuse(bad[0], bad[1], chat=key, text=body, client=client,
+                                     file_source=source)
 
         quoted = None
         reply_to = (reply_to_msg_id or "").strip()[:100] or None
@@ -285,18 +362,38 @@ class Sender:
                                          f"was sent.", chat=key, text=body, client=client)
             quoted = {"remoteJid": key, "fromMe": bool(hit.get("from_me")), "id": reply_to}
 
+        out: Optional[Outgoing] = None
+        if sources:
+            if self.log is None or not getattr(self.log, "ready", False):  # before any download
+                raise SendRefused("no_record", "The send record (mcp_log.sends) cannot be "
+                                               "reached, so nothing was sent.")
+            try:
+                out = await self._file(url=file_url, msg_id=file_msg_id, text=file_text,
+                                       name=file_name, as_document=bool(as_document))
+            except FileRefused as e:
+                raise await self._refuse(e.rule, str(e), chat=key, text=body, client=client,
+                                         file_source=source) from None
+
         if self.log is None or not getattr(self.log, "ready", False):
             raise SendRefused("no_record", "The send record (mcp_log.sends) cannot be reached, "
                                            "so nothing was sent.")
         try:
-            row = await self.log.start(chat=key, target=target, text=body, reply_to=reply_to,
-                                       client=client)
+            row = await self.log.start(
+                chat=key, target=target, text=body, reply_to=reply_to, client=client,
+                **({"file": {"source": source, "name": out.name, "type": out.mimetype,
+                             "bytes": len(out.data)}} if out else {}))
         except Exception as exc:
             log.warning("send record failed: %s", exc)
             raise SendRefused("no_record", "The send could not be recorded, so nothing was "
                                            "sent.") from None
 
-        record = await self.reader.evo.send_text_record(target, body, quoted=quoted)
+        if out is None:
+            record = await self.reader.evo.send_text_record(target, body, quoted=quoted)
+        else:
+            record = await self.reader.evo.send_media_record(
+                target, mediatype=out.mediatype, mimetype=out.mimetype,
+                media_b64=base64.b64encode(out.data).decode(), filename=out.name, caption=body,
+                quoted=quoted)
         if record is None:
             await self._finish(row, "failed", rule="evolution")
             raise SendRefused("send_failed", "Evolution did not send it (see status). It may be "
@@ -309,8 +406,14 @@ class Sender:
         what = f"message {wa_id}" if wa_id else "WhatsApp returned no id"
         lisa = (f" Lisa was not told: {not_told}." if not_told
                 else " Lisa got it as his, as if he had typed it.")
-        return (f"Sent to {label} at {when} ({what}). It went out as {self.reader.owner}'s own "
-                f"message.{lisa}")
+        if out is None:
+            return (f"Sent to {label} at {when} ({what}). It went out as {self.reader.owner}'s "
+                    f"own message.{lisa}")
+        note = f"; {out.note}" if out.note else ""
+        cap = " with the caption" if body else ""
+        return (f"Sent the {out.what} {out.name} ({out.mimetype}, {outfile.mb(len(out.data))}"
+                f"{note}){cap} to {label} at {when} ({what}). It went out as "
+                f"{self.reader.owner}'s own message.{lisa}")
 
     async def _hand_to_lisa(self, record: dict, *, body: str, target: str,
                             wa_id: str) -> Optional[str]:

@@ -232,9 +232,11 @@ async def server_checks() -> None:
         check("send_message is marked as acting on the world, not read-only",
               send.annotations and not send.annotations.readOnlyHint
               and send.annotations.openWorldHint)
-        check("send_message takes chat and text, a reply optionally, and nothing of the session",
-              set(send.inputSchema["required"]) == {"chat", "text"}
-              and set(send.inputSchema["properties"]) == {"chat", "text", "reply_to_msg_id"},
+        check("send_message takes chat, text, a reply or a file, and nothing of the session",
+              set(send.inputSchema["required"]) == {"chat"}
+              and set(send.inputSchema["properties"]) == {
+                  "chat", "text", "reply_to_msg_id", "file_url", "file_msg_id", "file_text",
+                  "file_name", "as_document"},
               str(send.inputSchema.get("properties", {}).keys()))
         rc = tools["read_chat"].inputSchema
         check("read_chat needs a chat, limit capped at 80", rc.get("required") == ["chat"]
@@ -249,9 +251,9 @@ async def server_checks() -> None:
         res = await init.call_tool("list_chats", {"limit": 500})
         check("the schema's limits are enforced", res.isError)
         res = await init.call_tool("status", {})
-        check("status says whether sending is on", "Sending: on. Every send waits for the "
-              "owner's yes in Claude Code; Lisa gets each send as his own message. 0 sent today."
-              in res.content[0].text,
+        check("status says whether sending is on", "Sending: on: text, and pictures or files" in res.content[0].text
+              and "Every send waits for the owner's yes in Claude Code; Lisa gets each send as "
+                  "his own message. 0 sent today." in res.content[0].text,
               res.content[0].text.splitlines()[-1])
         res = await init.call_tool("search_messages", {"terms": ["kestrel"], "kinds": ["document"]})
         check("search with optional filters", not res.isError and "Kestrel" in res.content[0].text)
