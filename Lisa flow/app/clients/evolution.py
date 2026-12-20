@@ -102,6 +102,36 @@ class Evolution:
             return False
         return True
 
+    async def send_media_record(
+        self, number: str, *, mediatype: str, mimetype: str, media_b64: str, filename: str,
+        caption: str = "", quoted: Optional[dict] = None, timeout: float = 90.0,
+    ) -> Optional[dict]:
+        """send_media, returning the message as Evolution stored it, like send_text_record: {}
+        when the send was 2xx with no readable body (still a success); None on failure. Its own
+        longer timeout: Evolution uploads the file to WhatsApp before it answers."""
+        payload: dict = {"number": number, "mediatype": mediatype, "mimetype": mimetype,
+                         "media": media_b64, "fileName": filename, "caption": caption}
+        if quoted:
+            payload["quoted"] = {"key": quoted}
+        url = f"{self.base}/message/sendMedia/{self.instance}"
+        try:
+            if self._client is not None:
+                resp = await self._client.post(url, json=payload, headers=self._headers)
+            else:
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    resp = await client.post(url, json=payload, headers=self._headers)
+        except httpx.HTTPError as exc:
+            log.error("sendMedia transport error: %s", exc)
+            return None
+        if resp.status_code >= 400:
+            log.error("sendMedia failed %s: %s", resp.status_code, resp.text[:500])
+            return None
+        try:
+            data = resp.json()
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
     async def send_media_id(
         self, number: str, *, mediatype: str, mimetype: str, media_b64: str,
         filename: str, caption: str = "",

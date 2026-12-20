@@ -100,6 +100,26 @@ class FakeEvolution:
             record["contextInfo"] = {"stanzaId": quoted["id"], "quotedMessage": {"conversation": "…"}}
         return record
 
+    async def send_media_record(self, number: str, *, mediatype: str, mimetype: str,
+                                media_b64: str, filename: str, caption: str = "",
+                                quoted: Optional[dict] = None, **_kw):
+        """The record Evolution returns for a file: an image, video or document message."""
+        self.calls.append(("send_media", number))
+        if self.fail or self.send_fails:
+            return None
+        msg_id = f"3EB0SENT{len(self.sent) + 1:04d}"
+        self.sent.append({"number": number, "text": caption, "quoted": quoted, "id": msg_id,
+                          "mediatype": mediatype, "mimetype": mimetype, "media": media_b64,
+                          "filename": filename})
+        jid = number if "@" in number else f"{number}@s.whatsapp.net"
+        kind = f"{mediatype}Message"
+        body = {"mimetype": mimetype, "caption": caption}
+        if mediatype == "document":
+            body["fileName"] = filename
+        return {"key": {"remoteJid": jid, "fromMe": True, "id": msg_id}, "pushName": "",
+                "status": "PENDING", "message": {kind: body}, "messageType": kind,
+                "messageTimestamp": 1796961673, "source": "unknown"}
+
     async def send_text(self, number: str, text: str, *, quoted: Optional[dict] = None):
         record = await self.send_text_record(number, text, quoted=quoted)
         return None if record is None else record["key"]["id"]
@@ -132,21 +152,21 @@ class FakeSendLog:
         if self.down:
             raise ConnectionError("database down")
 
-    async def start(self, *, chat, target, text, reply_to, client) -> int:
+    async def start(self, *, chat, target, text, reply_to, client, file=None) -> int:
         self._gate()
         self.rows.append({"chat": chat, "target": target, "text": text, "reply_to": reply_to,
                           "client": client, "outcome": "sending", "wa_message_id": None,
-                          "rule": None})
+                          "rule": None, "file": file})
         return len(self.rows)
 
     async def finish(self, row_id, outcome, *, wa_id=None, rule=None) -> None:
         self._gate()
         self.rows[row_id - 1].update(outcome=outcome, wa_message_id=wa_id or None, rule=rule)
 
-    async def refused(self, *, chat, text, rule, client) -> None:
+    async def refused(self, *, chat, text, rule, client, file_source=None) -> None:
         self._gate()
         self.rows.append({"chat": chat, "text": text, "rule": rule, "client": client,
-                          "outcome": "refused"})
+                          "outcome": "refused", "file_source": file_source})
 
     async def sent_today(self) -> int:
         self._gate()
@@ -165,9 +185,31 @@ class FakeSendLog:
 _DEFAULT = object()
 
 
+class FakeWeb:
+    """The links a send may download, in memory: {url: (content type, bytes[, name])}. No request
+    leaves the process; a link not listed answers 404."""
+
+    def __init__(self, pages: Optional[dict] = None) -> None:
+        self.pages = pages or {}
+        self.calls: list[str] = []
+
+    async def __call__(self, url: str, *, max_bytes: int):
+        from . import outfile
+
+        self.calls.append(url)
+        if url not in self.pages:
+            raise outfile.FileRefused("link_failed", "The link answered 404 instead of the "
+                                                     "file. Nothing was sent.")
+        ctype, data, *name = self.pages[url]
+        if len(data) > max_bytes:
+            raise outfile.FileRefused("too_large", "The file behind the link is too large. "
+                                                   "Nothing was sent.")
+        return outfile.Fetched(data, ctype, name[0] if name else url.rsplit("/", 1)[-1])
+
+
 async def open_fake(owner_name: str = "Marcelo", *, send_enabled: bool = True,
                     send_log: Optional[FakeSendLog] = None, handoff: Any = _DEFAULT,
-                    **evo_kwargs):
+                    web: Optional[dict] = None, **evo_kwargs):
     """(reader, sender, closers) over the invented dataset, as server.open_services returns
     them. Sending is on, into FakeEvolution: nothing leaves the process."""
     from ..history.fake import FakeHistoryStore
@@ -180,7 +222,8 @@ async def open_fake(owner_name: str = "Marcelo", *, send_enabled: bool = True,
                     owner_name=owner_name)
     sender = Sender(reader, enabled=send_enabled,
                     log_store=send_log if send_log is not None else FakeSendLog(),
-                    handoff=FakeHandoff() if handoff is _DEFAULT else handoff)
+                    handoff=FakeHandoff() if handoff is _DEFAULT else handoff,
+                    fetch_url=FakeWeb(web))
     return reader, sender, []
 
 
@@ -196,6 +239,7 @@ async def open_fake_media(owner_name: str = "Marcelo", *, transcribe_ready: bool
     media = FakeHistoryMedia(reader.store)
     if files:
         media = _ExtraFiles(media, files)
+    sender.media = media
     tools = MediaTools(reader, media, record=sender.log, transcribe_ready=transcribe_ready,
                        why_not=why_not, daily_cap=daily_cap)
     return reader, sender, closers, tools
