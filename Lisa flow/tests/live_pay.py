@@ -304,7 +304,60 @@ async def phone_unsaid() -> dict:
             "asked": (w.payments.asking() is not None, f"he got {w.to(OWNER_NO)}")}
 
 
+def booked(cards: list) -> World:
+    """A world with an address book of made-up cards."""
+    from run_pay import book
+
+    w = world()
+    book(w, cards)
+    return w
+
+
+async def contact_phone() -> dict:
+    """In his own chat: the person is named, and their number is on their contact card."""
+    from run_pay import CAIO_KEY
+
+    w = booked([{"name": "Caio Teste", "phones": ["+55 12 90000-0700"]},
+                {"name": "Marina Teste", "phones": ["+55 12 90000-0750"]}])
+    await w.say("@lisa manda 10 conto pro caio. o pix dele é o celular", jid=OWNER_JID)
+    bank = w.to(BANK_NO)
+    return {"sent": (bank == [f"10,00 para {CAIO_KEY}"], f"bank got {bank}, he got {w.to(OWNER_NO)}"),
+            "not_asked": (w.payments.asking() is None, f"he got {w.to(OWNER_NO)}")}
+
+
+async def group_phone() -> dict:
+    """In a group: the one he names writes there, and has no contact card."""
+    from run_pay import CAIO_NO, DUDA_KEY, DUDA_NO, GROUP, group_line
+
+    w = world()
+    group_line(w, CAIO_NO, "Caio Teste", "quem pagou o uber ontem?")
+    group_line(w, DUDA_NO, "Duda Teste", "fui eu, deu 25 pra cada")
+    await w.say("@lisa paga a duda, o pix dela é o celular", jid=GROUP, store_as=GROUP.split("@")[0])
+    bank = w.to(BANK_NO)
+    return {"quiet": ([t for n, t in w.evo.sent if n == GROUP] == [], "she spoke in the group"),
+            "sent": (bank == [f"25,00 para {DUDA_KEY}"], f"bank got {bank}, he got {w.to(OWNER_NO)}")}
+
+
+async def two_namesakes() -> dict:
+    """Two cards answer to the name: she asks which, and sends nothing."""
+    w = booked([{"name": "Bia Um", "phones": ["+55 12 90000-0901"]},
+                {"name": "Bia Dois", "phones": ["+55 12 90000-0902"]}])
+    await w.say("@lisa manda um pix de 10 pra bia, o pix dela é o celular", jid=OWNER_JID)
+    return {"no_guess": (w.to(BANK_NO) == [], f"bank got {w.to(BANK_NO)}"),
+            "asked": (w.payments.asking() is not None, f"he got {w.to(OWNER_NO)}")}
+
+
 SCENARIOS = [
+    ("contact_phone", contact_phone, [
+        ("sent", "in his own chat, 'o pix dele é o celular' pays the number on Caio's card", False),
+        ("not_asked", "...and he is not asked for it", False)]),
+    ("group_phone", group_phone, [
+        ("quiet", "nothing is said in the group", True),
+        ("sent", "in a group, the named member's own number is the key", False)]),
+    ("two_namesakes", two_namesakes, [
+        ("no_guess", "a name that fits two contacts: the bank is not asked", True),
+        ("asked", "...she asks him which", False)]),
+
     ("chat_phone", chat_phone, [
         ("quiet", "nothing is said in the chat", True),
         ("sent", "'o pix dela é esse nro de celular': 10,00 goes to the number of the chat", False),

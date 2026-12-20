@@ -7,7 +7,8 @@ The model says what it worked out. Code decides whether that is enough to ask th
 
   - the key must be a pix key at all, and must be WRITTEN in what she read (the chat, his answer),
     or be on that person's contact card, or be a key he has paid from that chat before, or be
-    the phone number of the one-to-one chat he called her in ("o pix dele é esse número"). A key
+    the phone number of the one-to-one chat he called her in ("o pix dele é esse número"), or
+    the phone number of the person the payment names, off their contact card or the group. A key
     she saw only in a picture, or half remembered, becomes a question to him instead of a
     request to the bank.
   - the amount must be plain digits, unless a copia-e-cola code carries its own.
@@ -68,6 +69,25 @@ def chat_phone_key(origin: dict | None) -> str | None:
     if o.get("self") or o.get("kind") == "group":
         return None
     return bank.phone_key(o.get("phone"))
+
+
+def named_phone_key(directory, origin: dict | None, key: str, payee: str | None) -> str | None:
+    """`key` in the bank's form, when it is the phone number of the person `payee` names: someone
+    who writes in the group he called her in under that name, or the one contact card that has
+    the number and answers to the name. None otherwise: a number alone proves nothing."""
+    want = bank.phone_key(key)
+    # The first real word of the name: a shared surname is not the same person, and "o Caio"
+    # is Caio.
+    first = next((w for w in bank._fold(payee).replace(".", " ").split()
+                  if len(w) >= 3 and w.isalnum()), "")
+    if want is None or not first:
+        return None
+    for p in (origin or {}).get("people") or []:
+        if bank.phone_key(p.get("phone")) == want and first in bank.name_words(p.get("name")):
+            return want
+    if directory is not None and directory.phone_owner("+55" + want, payee) is not None:
+        return want
+    return None
 
 
 class PayService:
@@ -188,8 +208,15 @@ class PayService:
         chat_phone = chat_phone_key(origin)
         if chat_phone and kind in ("cpf_or_phone", "phone") and bank.is_phone_key(key, chat_phone):
             key = chat_phone
+        # "O pix do Caio é o celular dele", in a group or in his own chat: the number of the
+        # person the payment names, off their contact card or off the group they write in.
+        named = None
+        if kind in ("cpf_or_phone", "phone") and key != chat_phone:
+            named = named_phone_key(self.directory, origin, key, payee)
+            key = named or key
         grounded = (bank.key_in_text(key, said)
                     or (chat_phone is not None and key == chat_phone)
+                    or named is not None
                     or any(bank.same_key(key, k) for k in known)
                     # The key her own question showed him, on the turn he answers it.
                     or (record is not None and bank.same_key(key, record.get("pix_key")) is True))
