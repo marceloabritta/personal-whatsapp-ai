@@ -73,10 +73,10 @@ class BookingService:
     def _look(self, inputs: dict) -> ActionResult:
         cal = self.calendar
         lo, hi = self.look_range(inputs)
-        items = cal._service().events().list(
-            calendarId=cal._cal(), timeMin=lo.isoformat(), timeMax=hi.isoformat(),
+        items = cal._list_events(
+            timeMin=lo.isoformat(), timeMax=hi.isoformat(),
             singleEvents=True, orderBy="startTime", maxResults=_MAX_EVENTS,
-            fields=_LOOK_FIELDS).execute().get("items", [])
+            fields=_LOOK_FIELDS)
         zone = self._zone()
         events = []
         for e in items:
