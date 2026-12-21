@@ -218,6 +218,8 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
       GOOGLE_REFRESH_TOKEN: ${GOOGLE_REFRESH_TOKEN}
       GOOGLE_CALENDAR_ID: ${GOOGLE_CALENDAR_ID}
+      # A second calendar the same account may write to: new events go there, reads cover both.
+      GOOGLE_CREATE_CALENDAR_ID: ${GOOGLE_CREATE_CALENDAR_ID:-}
       CALENDAR_TIMEZONE: America/Sao_Paulo
       # Contact memory — Lisa reads the address book on calendar turns and writes back the
       # addresses she learns. It has its OWN refresh token: google-auth only warns on a

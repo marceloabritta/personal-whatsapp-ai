@@ -509,6 +509,81 @@ class GoogleCalendarService:
     def _cal(self) -> str:
         return self.s.google_calendar_id or "primary"
 
+    # ---- two calendars -----------------------------------------------------------------
+    #
+    # GOOGLE_CREATE_CALENDAR_ID names a second calendar the same account may write to. New
+    # events go there, so he is their organiser under that address, while the events already on
+    # GOOGLE_CALENDAR_ID stay where they are: every read covers both, and a change or a
+    # cancellation acts on the calendar that holds the event. Unset, there is one calendar and
+    # each call below is the single request it always was.
+
+    def _create_cal(self) -> str:
+        return (getattr(self.s, "google_create_calendar_id", "") or "").strip() or self._cal()
+
+    def _cals(self) -> list[str]:
+        first, second = self._create_cal(), self._cal()
+        return [first] if first == second else [first, second]
+
+    @staticmethod
+    def _declined(e: dict) -> bool:
+        return any(a.get("self") and a.get("responseStatus") == "declined"
+                   for a in e.get("attendees") or [])
+
+    def _start_key(self, e: dict) -> datetime:
+        st = e.get("start") or {}
+        try:
+            if st.get("dateTime"):
+                return self._aware(st["dateTime"])
+            return self._aware(st["date"] + "T00:00:00")
+        except (KeyError, TypeError, ValueError):
+            return datetime.max.replace(tzinfo=timezone.utc)
+
+    def _list_events(self, **params) -> list[dict]:
+        """events().list over every calendar he has, as one list in start order.
+
+        An event he was invited to under both addresses is on both calendars with one id; it is
+        kept once, and the copy he did not decline wins, so a meeting he accepted on either
+        calendar still takes his time."""
+        cals = self._cals()
+        svc = self._service()
+        if len(cals) == 1:
+            return svc.events().list(calendarId=cals[0], **params).execute().get("items", [])
+        seen: dict = {}
+        loose: list = []
+        for cal in cals:
+            for e in svc.events().list(calendarId=cal, **params).execute().get("items", []):
+                eid = e.get("id")
+                if not eid:
+                    loose.append(e)
+                elif eid not in seen or (self._declined(seen[eid]) and not self._declined(e)):
+                    seen[eid] = e
+        items = sorted([*seen.values(), *loose], key=self._start_key)
+        cap = params.get("maxResults")
+        return items[:cap] if cap else items
+
+    def _locate(self, eid: str) -> tuple[str, dict]:
+        """(calendar, event) for an event id. On both calendars, the copy he organises is the
+        one a change must be made on; a guest's copy cannot move the meeting."""
+        cals = self._cals()
+        svc = self._service()
+        if len(cals) == 1:
+            return cals[0], svc.events().get(calendarId=cals[0], eventId=eid).execute()
+        found: list = []
+        missing = None
+        for cal in cals:
+            try:
+                found.append((cal, svc.events().get(calendarId=cal, eventId=eid).execute()))
+            except Exception as exc:
+                if getattr(getattr(exc, "resp", None), "status", None) != 404:
+                    raise
+                missing = exc
+        if not found:
+            raise missing
+        for cal, ev in found:
+            if (ev.get("organizer") or {}).get("self"):
+                return cal, ev
+        return found[0]
+
     def _default_minutes(self) -> int:
         """His standard meeting length when presets are on, else the configured default."""
         if self.presets is not None:
@@ -533,6 +608,20 @@ class GoogleCalendarService:
         except ValueError:
             return iso
 
+    def _on_his_clock(self, iso: str | None) -> str | None:
+        """Google writes an event's times on the clock of the CALENDAR it is read from, not on
+        the event's own. His first calendar is set to his zone, so nothing moved; a second one
+        left on UTC handed back 07:00Z for a 04:00 meeting, and the card would have said 07:00."""
+        if not iso:
+            return iso
+        try:
+            dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        except ValueError:
+            return iso
+        if dt.tzinfo is None:
+            return iso
+        return dt.astimezone(self._zone()).isoformat()
+
     def _event_view(self, e: dict) -> dict:
         start = e.get("start") or {}
         end = e.get("end") or {}
@@ -543,6 +632,8 @@ class GoogleCalendarService:
             # Google's exclusive boundary stops here and goes no further. Above the handler an
             # all-day event ends on its LAST DAY, which is what a person means by "through the 16th".
             e_iso = from_wire_end(e_iso)
+        if not all_day:
+            s_iso, e_iso = self._on_his_clock(s_iso), self._on_his_clock(e_iso)
         view = self._view(e, all_day, s_iso, e_iso)
         # The zone the event is stored in, when it is another than his. That is the clock its
         # time was agreed on, and the cards show it beside his own. Absent on every event of his
@@ -760,7 +851,8 @@ class GoogleCalendarService:
             inp = {**inp, "virtual": True}
         body, conference = self._body_from(inp)
         want_meet = conference == "create"
-        kw = dict(calendarId=self._cal(), body=body, sendUpdates=self._send_updates(inp))
+        kw = dict(calendarId=self._create_cal(), body=body,
+                  sendUpdates=self._send_updates(inp))
         if conference:
             kw["conferenceDataVersion"] = 1
         # Idempotency across the retry in `run`. The key is minted ONCE PER run() call, so a
@@ -777,7 +869,8 @@ class GoogleCalendarService:
             if key and self._is_duplicate(exc):
                 # The insert DID land before the transport died; the retry is the duplicate.
                 # Return the event we already created rather than reporting a failure.
-                ev = self._service().events().get(calendarId=self._cal(), eventId=key).execute()
+                ev = self._service().events().get(
+                    calendarId=self._create_cal(), eventId=key).execute()
             else:
                 raise
         view = self._event_view(ev)
@@ -866,11 +959,11 @@ class GoogleCalendarService:
             wanted = self._LIST_SHOWN + 1
         else:
             wanted = 10
-        params = dict(calendarId=self._cal(), singleEvents=True, orderBy="startTime",
+        params = dict(singleEvents=True, orderBy="startTime",
                       maxResults=wanted, timeMin=inp.get("time_min") or self._now_iso())
         if inp.get("time_max"):
             params["timeMax"] = inp["time_max"]
-        items = self._service().events().list(**params).execute().get("items", [])
+        items = self._list_events(**params)
         views = [self._event_view(e) for e in items]
         try:
             window = datetime.fromisoformat(params["timeMin"])
@@ -903,11 +996,10 @@ class GoogleCalendarService:
         description, location and attendees); if that finds nothing, scan the window and rank
         client-side by fuzzy similarity to the query/title/attendee, so a slightly-off phrasing
         still surfaces the event. Returns ranked candidates each carrying its id."""
-        svc = self._service()
         query = inp.get("query")
         attendee = inp.get("attendee")
         title_contains = inp.get("title_contains")
-        params = dict(calendarId=self._cal(), singleEvents=True, orderBy="startTime",
+        params = dict(singleEvents=True, orderBy="startTime",
                       maxResults=25, timeMin=inp.get("time_min") or self._now_iso())
         if inp.get("time_max"):
             params["timeMax"] = inp["time_max"]
@@ -917,10 +1009,10 @@ class GoogleCalendarService:
         items: list[dict] = []
         used_fuzzy = False
         if terms:
-            items = svc.events().list(q=terms, **params).execute().get("items", [])
+            items = self._list_events(q=terms, **params)
         if not items:  # nothing via full-text — pull the window and rank ourselves
             used_fuzzy = True
-            items = svc.events().list(**params).execute().get("items", [])
+            items = self._list_events(**params)
 
         views = [self._event_view(e) for e in items]
         ranked = self._rank(views, query=query, attendee=attendee, title_contains=title_contains)
@@ -972,8 +1064,8 @@ class GoogleCalendarService:
         eid = inp.get("event_id")
         if not eid:
             return {"ok": False, "error": "validation", "summary": "update needs an event_id."}
-        prev = self._event_view(
-            self._service().events().get(calendarId=self._cal(), eventId=eid).execute())
+        cal, found = self._locate(eid)
+        prev = self._event_view(found)
         if (resolve_kind(inp, prev) and provided(inp, "start") and provided(inp, "end")
                 and as_day(inp["end"]) < as_day(inp["start"])):
             return {"ok": False, "error": "validation",
@@ -991,7 +1083,7 @@ class GoogleCalendarService:
             return {"ok": False, "error": "no_change",
                     "summary": "update had nothing to change — say what should be different."}
 
-        kw = dict(calendarId=self._cal(), eventId=eid, body=body,
+        kw = dict(calendarId=cal, eventId=eid, body=body,
                   sendUpdates=self._send_updates(inp))
         if conference:
             kw["conferenceDataVersion"] = 1
@@ -1048,14 +1140,15 @@ class GoogleCalendarService:
         # Fetch the event first, so the cancellation card can show its title/time and whether it
         # had guests (the delete itself is what matters — best-effort).
         view: dict = {}
+        cal = self._cals()[-1]
         try:
-            ev = self._service().events().get(calendarId=self._cal(), eventId=eid).execute()
+            cal, ev = self._locate(eid)
             view = self._event_view(ev)
         except Exception:
             pass
         notified = self._send_updates(inp) != "none"
         self._service().events().delete(
-            calendarId=self._cal(), eventId=eid,
+            calendarId=cal, eventId=eid,
             sendUpdates=self._send_updates(inp)).execute()
         label = f" '{view['title']}'" if view.get("title") else ""
         return {"ok": True, "summary": f"Cancelled{label}.",
@@ -1099,8 +1192,7 @@ class GoogleCalendarService:
             return False
         if not (e.get("start") or {}).get("dateTime") or not (e.get("end") or {}).get("dateTime"):
             return False
-        return not any(a.get("self") and a.get("responseStatus") == "declined"
-                       for a in e.get("attendees") or [])
+        return not GoogleCalendarService._declined(e)
 
     def _busy(self, inp: dict) -> ActionResult:
         """Is he free for this write? Asked before its card is shown (skills/calendar.py).
@@ -1124,8 +1216,7 @@ class GoogleCalendarService:
             skip_id = write.get("event_id")
             prev = inp.get("prev") or None
             if prev is None and skip_id:
-                prev = self._event_view(self._service().events().get(
-                    calendarId=self._cal(), eventId=skip_id).execute())
+                prev = self._event_view(self._locate(skip_id)[1])
             write = keep_length(write, prev)
         elif verb != "create":
             return unchecked
@@ -1145,10 +1236,9 @@ class GoogleCalendarService:
         midnight = start.astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0)
         lo = min(midnight + timedelta(hours=getattr(self.s, "free_day_from_hour", 8)), start)
         hi = max(midnight + timedelta(hours=getattr(self.s, "free_day_until_hour", 20)), end)
-        items = self._service().events().list(
-            calendarId=self._cal(), timeMin=lo.isoformat(), timeMax=hi.isoformat(),
-            singleEvents=True, orderBy="startTime", maxResults=250,
-            fields=_BUSY_FIELDS).execute().get("items", [])
+        items = self._list_events(
+            timeMin=lo.isoformat(), timeMax=hi.isoformat(),
+            singleEvents=True, orderBy="startTime", maxResults=250, fields=_BUSY_FIELDS)
         busy: list = []
         for e in items:
             if not self._takes_his_time(e, skip_id):

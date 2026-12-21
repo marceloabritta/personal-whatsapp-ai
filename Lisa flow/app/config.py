@@ -132,6 +132,10 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     google_refresh_token: str = ""
     google_calendar_id: str = "primary"
+    # A second calendar the same account may write to (shared with "make changes to events").
+    # Set, new events are created there, so he organises them under that address; reads cover
+    # both calendars and a change acts on the one that holds the event. Empty = one calendar.
+    google_create_calendar_id: str = ""
     # The booking card's event link goes out as tinyurl.com/<code> (tools/shortlink.py) instead
     # of Google's ~130-character link. Off, the card carries the long link, as before.
     short_links_enabled: bool = True
