@@ -1,57 +1,90 @@
-# Mary — brain (Step 1: the `@mary` trigger skeleton)
+# Lisa's brain
 
-The rebuilt WhatsApp AI brain. **LangGraph OSS (MIT) + FastAPI**, self-hosted next to
-the Evolution API stack, calling Evolution's HTTP API **directly** through one internal
-client. No LangGraph Platform, no `langgraph-api` server, no third-party MCP.
+The service that reads a WhatsApp conversation, decides what to do and replies. It uses LangGraph (the
+open-source library, not the platform) and FastAPI, and calls Evolution's HTTP API through one client.
 
-## What Step 1 does
+For what Lisa does and how to deploy her, see the [main README](../README.md). Some module names and
+settings still say `mary`, her earlier name.
 
-A message tagged `@mary` from the owner — and nothing else — wakes the graph, which
-replies with a fixed acknowledgement. Everything else is silently ignored.
+## How a message is handled
 
+```mermaid
+flowchart LR
+    parse --> gate
+    gate -->|"not for her"| stop([stop])
+    gate -->|voice note| transcribe
+    gate --> context --> route --> reason
+    reason -->|has actions| confirm --> execute --> respond --> act
+    reason -->|just a reply| act
 ```
-Evolution ──MESSAGES_UPSERT──▶ POST /webhook ──▶ parse ──▶ gate ──▶ ack ──▶ send ──▶ Evolution
-                                                            │
-                                                            └─(no trigger)─▶ stop
-```
 
-The gate opens only when: (a) the message is from the owner (`fromMe`) **and** carries
-`@mary`, or (b) a session for that chat is already open. Every run leaves a **two-level
-trace**: a code-level event stream and a user-level transcript, sharing one trace id.
+This is the main path; `app/graph.py` describes all of it.
+
+- **gate** lets a message through when the owner tagged it, or when that chat's window is open.
+- **context** loads the recent messages, with voice notes transcribed and files attached.
+- **route** picks the skill in code, and asks the model only when the words do not settle it.
+- **reason** is the model call. It returns JSON checked against that skill's schema.
+- **confirm** shows the owner a card, for actions that need a yes.
+- **act** sends the reply and decides whether the window stays open.
+
+The webhook answers 200 at once and the graph runs in the background, one turn at a time per chat.
 
 ## Layout
 
-    app/
-      main.py            FastAPI app + POST /webhook
-      graph.py           LangGraph StateGraph: parse -> gate -> ack -> send
-      state.py           MessageState
-      config.py          env settings (pydantic-settings)
-      deps.py            wires evolution client + sessions + trace
-      trace.py           two-level trace (code events + user transcript)
-      identity.py        @mary matching + own-message detection + header
-      whatsapp.py        Evolution payload -> text
-      sessions.py        Redis / in-memory session markers
-      nodes/             parse.py, gate.py, ack.py, send.py
-      clients/
-        evolution.py     the ONE internal Evolution HTTP client (httpx)
-    tests/run_step1.py   end-to-end verification (no live Evolution)
+| Path | What is in it |
+|---|---|
+| `app/main.py` | The FastAPI app: `/webhook`, `/fix/reply`, and `/` for health |
+| `app/graph.py`, `app/nodes/` | The graph and its steps |
+| `app/skills/` | One module per skill: prompt, routing, confirmation, reply |
+| `app/tools/` | What the skills call: Google Calendar, Google Contacts, setup, payments |
+| `app/reasoning/`, `app/transcription/` | The model and transcription providers |
+| `app/booking/`, `app/pay/` | Work that outlives one conversation |
+| `app/history/` | The message index and the search agent |
+| `app/mcp/` | The WhatsApp MCP server for Claude sessions |
+| `app/review/`, `app/fixdesk/` | Grading past sessions, and the queue of fixes ([`fixer/`](../fixer/README.md)) |
+| `app/config.py` | Every setting, with its default |
 
-## Run it
+## Run it locally
 
-    cp .env.example .env      # fill in EVOLUTION_APIKEY etc.
-    pip install -r requirements.txt
-    uvicorn app.main:app --host 0.0.0.0 --port 8000
+You need Python 3.11 or later and a reachable Evolution API.
 
-Register the webhook once (Evolution -> brain):
+```bash
+cd "Lisa flow"
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+uvicorn app.main:app --port 8000
+```
 
-    POST http://localhost:8080/webhook/set/secretaria
-    { "webhook": { "enabled": true, "url": "http://brain:8000/webhook",
-                   "events": ["MESSAGES_UPSERT"] } }
+In `.env`, set `EVOLUTION_URL`, `EVOLUTION_APIKEY`, `ANTHROPIC_API_KEY` and `MARY_TRIGGER_TAG=@lisa`
+(the default is still `@mary`). Without `REDIS_URL` and `DATABASE_URL` she keeps her state in memory
+and loses it on restart.
 
-## Verify
+`.env.example` has the common settings. Most features are off in the code; the values used in
+production are in `../evolution/docker-compose.yml`.
 
-    cd brain && python tests/run_step1.py
+## Tests
 
-Drives the compiled graph with simulated payloads and asserts: `@mary` replies, plain
-messages stay silent, non-owner and Mary's own echoes are ignored (no loop), sessions
-continue untagged, and `@maryland` does **not** trigger.
+The offline tests use no network services or API keys, and cost nothing. Each file runs on its own:
+
+```bash
+pip install -r requirements-mcp.txt    # for the run_mcp_* tests
+python tests/run_step3.py
+for t in tests/run_*.py; do python "$t" || echo "FAILED: $t"; done
+```
+
+The database part of `run_history_store.py` needs Docker, or a Postgres in
+`HISTORY_TEST_DATABASE_URL`. Without either, it is skipped.
+
+The `tests/live_*.py` checks call a real model. Run one only for the area you changed, after the
+offline tests pass. [`CLAUDE.md`](../CLAUDE.md) explains how to run them without using the API key.
+
+## Add a skill
+
+1. Create `app/skills/<name>.py` with a `Skill`: its description, guidance, verbs and schemas. See
+   `app/skills/base.py` for the fields.
+2. Put the code that does the work in `app/tools/`, and wire it in `app/deps.py`.
+3. Register the skill in `SKILLS`, in `app/skills/__init__.py`. Order matters: earlier skills get the
+   first chance to claim a message.
+4. Put it behind a switch in `app/config.py` that is off by default (`enabled_by`).
+5. Add an offline test, `tests/run_<name>.py`.
