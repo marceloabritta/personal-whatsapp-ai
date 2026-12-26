@@ -1,0 +1,26 @@
+# The public door of the WhatsApp connector his claude.ai account uses (Lisa flow/app/mcp, --http).
+# It holds the certificate and lets through one thing only: /mcp, from Anthropic's servers, which is
+# where Claude calls a connector from (https://platform.claude.com/docs/en/api/ip-addresses).
+# Everyone else is hung up on. This is not the lock: those addresses are shared by every Claude
+# user. The lock is the secret the server itself checks (MCP_HTTP_TOKEN).
+#
+# Port 80 stays open to all: the certificate is renewed through it, and it serves nothing else.
+{
+	admin off
+}
+
+{$MCP_PUBLIC_HOST} {
+	@claude {
+		path /mcp
+		remote_ip 160.79.104.0/21 153.61.208.0/20
+	}
+	handle @claude {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy whatsapp_mcp_http:8765
+	}
+	handle {
+		abort
+	}
+}

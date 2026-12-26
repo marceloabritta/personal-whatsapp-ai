@@ -5,7 +5,7 @@
 #
 #  NB: this file is the canonical record of what runs in production. The droplet
 #  deploys it as a base compose (api/redis/postgres) + a docker-compose.override.yml
-#  (dispatcher/lisa/whatsapp_mcp, and the api's patched build) whose only intentional difference is ABSOLUTE build
+#  (dispatcher/lisa/whatsapp_mcp/whatsapp_mcp_http/mcp_gate, and the api's patched build) whose only intentional difference is ABSOLUTE build
 #  contexts under /opt/personal-whatsapp-ai (this file uses repo-relative paths).
 #  Env, models, ports and versions here mirror the live override — keep them in sync.
 # ============================================================================
@@ -301,7 +301,66 @@ services:
     networks:
       - evolution-net
 
+  # The same WhatsApp tools for his claude.ai account, so Claude on his phone (and on the desktop
+  # with the Mac off) reaches them: one long-lived server over HTTP that a custom connector calls
+  # from Anthropic's servers. It only reads: `send_message` is not offered here, because nothing
+  # on that side asks his yes, and this copy is given no way to send (no switch, no dispatcher).
+  # It answers only a request carrying WHATSAPP_MCP_HTTP_TOKEN (at least 32 characters; made with
+  # `openssl rand -base64 48`, kept in .env, typed once into the connector). Nothing is published
+  # from this container: mcp_gate below is the only way in. Restarting it loses nothing; each
+  # request stands alone.
+  whatsapp_mcp_http:
+    container_name: whatsapp_mcp_http
+    build:
+      context: ../Lisa flow
+      dockerfile: Dockerfile.mcp
+    command: ["python", "-m", "app.mcp", "--http"]
+    restart: always
+    init: true
+    mem_limit: 256m
+    depends_on:
+      - api
+      - postgres
+    environment:
+      EVOLUTION_URL: http://api:8080
+      EVOLUTION_APIKEY: ${AUTHENTICATION_API_KEY}
+      EVOLUTION_INSTANCE: secretaria
+      OWNER_NAME: "Marcelo"
+      OWNER_TIMEZONE: America/Sao_Paulo
+      MCP_DATABASE_URL: postgresql://whatsapp_mcp:${WHATSAPP_MCP_DB_PASSWORD}@postgres:5432/evolution
+      MCP_HTTP_TOKEN: ${WHATSAPP_MCP_HTTP_TOKEN}
+      MCP_SEND_ENABLED: "false"
+      ASSEMBLYAI_API_KEY: ${ASSEMBLYAI_API_KEY}
+      ASSEMBLYAI_LANGUAGE: auto
+      LOG_SCHEMA: lisa_log
+      MCP_TRANSCRIBE_DAILY_CAP: "60"
+    networks:
+      - evolution-net
+
+  # The public door of whatsapp_mcp_http: holds the certificate for MCP_PUBLIC_HOST and passes on
+  # only /mcp from Anthropic's address ranges (mcp-gate/Caddyfile). The connector's address is
+  # https://<MCP_PUBLIC_HOST>/mcp. Claude calls only port 443; 80 renews the certificate.
+  mcp_gate:
+    container_name: mcp_gate
+    image: caddy:2-alpine
+    restart: always
+    mem_limit: 96m
+    depends_on:
+      - whatsapp_mcp_http
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      MCP_PUBLIC_HOST: ${MCP_PUBLIC_HOST}
+      GOMEMLIMIT: 64MiB
+    volumes:
+      - ./mcp-gate/Caddyfile:/etc/caddy/Caddyfile:ro
+      - mcp_gate_data:/data
+    networks:
+      - evolution-net
+
 volumes:
+  mcp_gate_data:
   evolution_instances:
   evolution_redis:
   postgres_data:

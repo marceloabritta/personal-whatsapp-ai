@@ -1,9 +1,11 @@
 FROM python:3.12-slim
 
 # The WhatsApp MCP server (app/mcp/): Lisa's code, its own image, so the MCP SDK never enters hers.
-# Nothing listens here. Each Claude session runs its own copy over SSH:
+# Each Claude session on his Mac runs its own copy over SSH:
 #     docker exec -i whatsapp_mcp python -m app.mcp
-# and the container only stays up for that (compose gives it `init: true`, so a stop is prompt).
+# and that container only stays up for it (compose gives it `init: true`, so a stop is prompt).
+# The same image also runs `python -m app.mcp --http` as whatsapp_mcp_http: the one server his
+# claude.ai account calls (evolution/docker-compose.yml).
 
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1

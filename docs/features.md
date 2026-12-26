@@ -155,6 +155,25 @@ days after its last message. So a session that makes no tool call for `MCP_IDLE_
 is closed, and gets its tools back with `/mcp`; the desktop chat app is left alone
 (`MCP_IDLE_KEEP_CLIENTS`). `tests/run_mcp_idle.py` checks it.
 
+### From the phone, or with the Mac off
+
+The SSH route needs the Mac. For Claude on the owner's phone and in the desktop app with the Mac
+off, the same image runs once more as `whatsapp_mcp_http` (`python -m app.mcp --http`): one
+long-lived server that a custom connector of his claude.ai account calls from Anthropic's servers.
+
+- **Reads only.** `send_message` is not offered there: nothing on that side asks his yes.
+- **The secret.** It answers only a request carrying `MCP_HTTP_TOKEN` as its bearer token
+  (`WHATSAPP_MCP_HTTP_TOKEN` in `.env`, at least 32 characters); anything else gets 401.
+- **The door.** `mcp_gate` (Caddy, `evolution/mcp-gate/Caddyfile`) holds the certificate for
+  `MCP_PUBLIC_HOST` and passes on only `/mcp` from Anthropic's address ranges.
+- **Adding it.** In claude.ai: Connectors, add a custom connector, URL
+  `https://<MCP_PUBLIC_HOST>/mcp`, sign-in method "API key" sent as `Authorization: Bearer`.
+  It then shows in the desktop and phone apps of that account.
+- **Changing the secret** means a new value in `.env`, `up -d whatsapp_mcp_http`, and removing
+  and adding the connector again.
+
+`tests/run_mcp_http.py` checks it.
+
 `send_message` sends one text, picture or file from the owner's own account. Claude Code asks him before every send
 (an `ask` permission rule on his Mac), and the server refuses an empty or over-long text, or a
 recipient that is neither a chat he has nor a number on WhatsApp. Every attempt is recorded in

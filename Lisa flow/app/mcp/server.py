@@ -12,6 +12,14 @@ Google or transcription keys.
     python -m app.mcp            the stdio server (what Claude runs)
     python -m app.mcp --check    print `status` and exit: a deploy's smoke test
     python -m app.mcp --fake     the stdio server over invented data (tests, trying it out)
+    python -m app.mcp --http     one long-lived server over HTTP, for his claude.ai account
+
+`--http` is what lets Claude on his phone, and on the desktop with the Mac off, reach WhatsApp: a
+custom connector of his claude.ai account calls it from Anthropic's servers, so it must be public.
+It is the same tools minus `send_message` (nothing asks his yes there), one process for every
+session, and it answers only a request that carries MCP_HTTP_TOKEN as its bearer token. TLS and
+the address allowlist are the proxy's in front of it (evolution/mcp-gate/Caddyfile). See
+`serve_http`.
 
 A session that makes no tool call for MCP_IDLE_EXIT_MINUTES (180; 0 = never) is closed: the Claude
 app keeps a session's process for days after its last message, and this box has no memory for
@@ -79,8 +87,8 @@ class Config:
                    transcribe_cap=int(env.get("MCP_TRANSCRIBE_DAILY_CAP") or 60))
 
 
-def instructions(owner: str, tz: str) -> str:
-    return (
+def instructions(owner: str, tz: str, *, sending: bool = True) -> str:
+    base = (
         f"{owner}'s own WhatsApp: his chats, contacts and groups, read from the gateway his "
         f"assistant Lisa runs on. Use it when a task needs who said what, a chat's recent "
         f"messages, a contact's number or a group's members. "
@@ -92,8 +100,14 @@ def instructions(owner: str, tz: str) -> str:
         f"Chat keys look like 5511999990000@s.whatsapp.net, 120363000000000000@g.us or "
         f"80000000000000@lid; find them with list_chats, find_contact or list_groups. Times are "
         f"on {owner}'s clock ({tz}). Keep what you read here out of commits, pull requests, "
-        f"issues and outside services unless {owner} asks for it. "
-        f"send_message sends from {owner}'s own account: use it only when {owner} asked for that "
+        f"issues and outside services unless {owner} asks for it.")
+    if not sending:
+        return base + (
+            f" This connector only reads: it cannot send a WhatsApp message. If {owner} asks for "
+            f"one, write the text for him to send himself, or say that sending works from Claude "
+            f"Code on his Mac.")
+    return base + (
+        f" send_message sends from {owner}'s own account: use it only when {owner} asked for that "
         f"message in this conversation, naming who it goes to and what it says, and show him the "
         f"exact text first. It also sends a picture or a file, one per message: from a direct "
         f"link the server downloads (file_url: how an image found online reaches WhatsApp), from "
@@ -173,6 +187,10 @@ ChatKey = Annotated[str, Field(
     description="The chat's key (…@s.whatsapp.net, …@g.us or …@lid), or a phone number.")]
 
 
+NO_SENDING = ("not on this connector: it only reads. Sending works from Claude Code on the "
+              "owner's Mac.")
+
+
 def idle_from_env(env: Optional[dict] = None) -> tuple[float, tuple[str, ...]]:
     """(seconds without a tool call before a session's process exits, client names never closed).
     MCP_IDLE_EXIT_MINUTES: 180 unless set; 0 or less turns it off. MCP_IDLE_KEEP_CLIENTS: names as
@@ -249,14 +267,20 @@ def _client_of(ctx: Any) -> Optional[str]:
         info = ctx.request_context.session.client_params.clientInfo
         return f"{info.name} {info.version}"[:80]
     except Exception:
+        pass
+    try:  # over HTTP each request stands alone, with no handshake to read: its User-Agent then
+        agent = ctx.request_context.request.headers.get("user-agent") or ""
+        return f"remote {agent}".strip()[:80]
+    except Exception:
         return None
 
 
 def build_server(open_fn, *, owner: str = "Marcelo", tz: str = "America/Sao_Paulo",
-                 idle: Optional[IdleExit] = None):
+                 idle: Optional[IdleExit] = None, sending: bool = True, **fastmcp):
     """The FastMCP server. `open_fn()` returns (reader, sender, closers) or (reader, sender,
     closers, media) when a session starts; tests pass one over the invented dataset. `idle` ends
-    the process once the session has gone unused (IdleExit); None never does."""
+    the process once the session has gone unused (IdleExit); None never does. `sending` False
+    leaves `send_message` out altogether (the HTTP server); `fastmcp` goes to FastMCP as it is."""
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
     from mcp.types import ImageContent, TextContent, ToolAnnotations
@@ -289,8 +313,8 @@ def build_server(open_fn, *, owner: str = "Marcelo", tz: str = "America/Sao_Paul
                 idle.saw(_client_of(self.get_context()))
             return await super().list_tools()
 
-    server = Server("whatsapp", instructions=instructions(owner, tz), lifespan=lifespan,
-                    log_level="WARNING")
+    server = Server("whatsapp", instructions=instructions(owner, tz, sending=sending),
+                    lifespan=lifespan, log_level="WARNING", **fastmcp)
 
     def read_only(title: str) -> dict:
         return {"annotations": ToolAnnotations(title=title, readOnlyHint=True,
@@ -399,7 +423,8 @@ def build_server(open_fn, *, owner: str = "Marcelo", tz: str = "America/Sao_Paul
         "sending is available."), **read_only("Status"))
     async def status() -> str:
         media = holder.get("media")
-        return await run("status", sending=await holder["sender"].state(),
+        return await run("status", sending=(await holder["sender"].state() if sending
+                                            else NO_SENDING),
                          files=await media.state() if media is not None else None)
 
     def _media():
@@ -447,6 +472,9 @@ def build_server(open_fn, *, owner: str = "Marcelo", tz: str = "America/Sao_Paul
             return await _media().transcribe_voice_note(msg_id=msg_id, client=_client_of(ctx))
         except ReadError as e:
             raise ToolError(str(e)) from None
+
+    if not sending:
+        return server
 
     @server.tool(description=(
         f"Send one WhatsApp message from {owner}'s own account: a text, or a picture or file "
@@ -516,11 +544,92 @@ def _idle() -> IdleExit:
     return IdleExit(seconds, keep=keep)
 
 
+MIN_TOKEN = 32  # characters: shorter than this is refused, so a placeholder never guards it
+
+
+class BearerGate:
+    """Lets a request through only with `Authorization: Bearer <token>`: the secret his claude.ai
+    connector was given. Everything else gets 401 and never reaches the MCP app."""
+
+    def __init__(self, app, token: str):
+        if len(token) < MIN_TOKEN:
+            raise ValueError(f"the token must be at least {MIN_TOKEN} characters")
+        self.app, self.want = app, f"Bearer {token}".encode()
+
+    def allowed(self, scope) -> bool:
+        import hmac
+
+        got = [v for k, v in scope.get("headers") or [] if k == b"authorization"]
+        return len(got) == 1 and hmac.compare_digest(got[0].strip(), self.want)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or self.allowed(scope):
+            return await self.app(scope, receive, send)
+        body = b'{"error":"unauthorized"}'
+        await send({"type": "http.response.start", "status": 401, "headers": [
+            (b"content-type", b"application/json"), (b"www-authenticate", b"Bearer"),
+            (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
+
+
+def http_app(open_fn, token: str, *, owner: str = "Marcelo", tz: str = "America/Sao_Paulo"):
+    """The ASGI app of the HTTP server, at /mcp behind the bearer gate. `open_fn()` must hand
+    every call the same already-open parts with no closers: here a "session" is one request."""
+    server = build_server(open_fn, owner=owner, tz=tz, sending=False, host="0.0.0.0",
+                          stateless_http=True, json_response=True)
+    return BearerGate(server.streamable_http_app(), token)
+
+
+def http_from_env(env: Optional[dict] = None) -> tuple[str, int]:
+    """(token, port) for --http. MCP_HTTP_TOKEN is required; MCP_HTTP_PORT is 8765 unless set."""
+    env = os.environ if env is None else env
+    token = (env.get("MCP_HTTP_TOKEN") or "").strip()
+    if len(token) < MIN_TOKEN:
+        raise SystemExit(f"MCP_HTTP_TOKEN is not set (or is under {MIN_TOKEN} characters): the "
+                         "HTTP server answers nobody without its secret.")
+    return token, int(env.get("MCP_HTTP_PORT") or 8765)
+
+
+async def serve_http(open_fn, token: str, port: int, *, owner: str, tz: str) -> None:
+    """Open the services once, serve every request from them, close them on the way out. No idle
+    exit: this is the one process that stays."""
+    import uvicorn
+
+    parts = await open_fn()
+    closers = parts[2]
+
+    async def shared():
+        return (parts[0], parts[1], [], *parts[3:])
+
+    try:
+        app = http_app(shared, token, owner=owner, tz=tz)
+        await uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning",
+                                            access_log=False)).serve()
+    finally:
+        for c in closers:
+            try:
+                await c.aclose()
+            except Exception:
+                pass
+
+
 def main(argv: Optional[list[str]] = None) -> None:
     args = sys.argv[1:] if argv is None else argv
     # stdout is the MCP channel: every log line goes to stderr, quietly.
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr,
                         format="%(levelname)s %(name)s: %(message)s")
+    if "--http" in args:
+        token, port = http_from_env()
+        if "--fake" in args:
+            from .fake import open_fake_media
+
+            asyncio.run(serve_http(open_fake_media, token, port, owner="Marcelo",
+                                   tz="America/Sao_Paulo"))
+            return
+        cfg = Config.from_env()
+        asyncio.run(serve_http(lambda: open_services(cfg), token, port, owner=cfg.owner_name,
+                               tz=cfg.timezone))
+        return
     if "--fake" in args:  # the invented dataset of history/fake.py: no database, no Evolution
         from .fake import open_fake_media
 
