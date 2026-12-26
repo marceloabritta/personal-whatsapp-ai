@@ -9,7 +9,21 @@
 	admin off
 }
 
+# MCP_PUBLIC_HOST may name more than one host, comma separated ("new.example.org, old.example.org"):
+# both are served while a connector is moved from one address to the other.
 {$MCP_PUBLIC_HOST} {
+	# Who knocked: address, path, status and time of every request, the refused ones too. No
+	# headers (so never the secret) and no bodies.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>tls delete
+				resp_headers delete
+			}
+		}
+	}
 	@claude {
 		path /mcp
 		remote_ip 160.79.104.0/21 153.61.208.0/20
